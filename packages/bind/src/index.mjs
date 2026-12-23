@@ -553,7 +553,7 @@ class SimplyBind
         const binding = this.bindings.get(element)
         if (binding) {
             this.bindings.delete(element)
-            untrack(element, this.getBindingPath(element))
+            untrack(element)
             destroy(binding)
             releaseDomBinding(element, flush)
         }
@@ -606,38 +606,35 @@ function runTransformerStack(transformers, context)
     return next?.(context)
 }
 
-const tracking = new Map()
+const contextsByPath = new Map()
+// A row can move before its old binding is released. Remember the group
+// it actually joined so we never have to scan unrelated paths.
+const groupByElement = new WeakMap()
 
 export function trace(path)
 {
-    return tracking.get(path)
+    const group = contextsByPath.get(path)
+    return group && Array.from(group.values())
 }
 
 function track(el, context) {
     untrack(el)
-    if (!tracking.has(context.path)) {
-        tracking.set(context.path, [context])
-    } else {
-        tracking.get(context.path).push(context)
+    let group = contextsByPath.get(context.path)
+    if (!group) {
+        group = new Map()
+        contextsByPath.set(context.path, group)
     }
+    group.set(el, context)
+    groupByElement.set(el, group)
 }
 
-function untrack(el, path) {
-    if (path) {
-        let list = tracking.get(path)
-        if (list) {
-            list = list.filter(context => context.element !== el)
-            tracking.set(path, list)
-        }
-        return
+function untrack(el) {
+    const group = groupByElement.get(el)
+    if (group) {
+        group.delete(el)
+        groupByElement.delete(el)
     }
-    tracking.forEach((list, trackedPath) => {
-        list = list.filter(context => context.element !== el)
-        tracking.set(trackedPath, list)
-    })
 }
-
-
 
 function templateCommandValue(value, path, index)
 {

@@ -1243,6 +1243,41 @@ describe('bind API oversight fixes', () => {
     document.body.innerHTML = ''
   })
 
+  it('tracks a moved field once and preserves its peers on the old path', async () => {
+    document.body.innerHTML = `
+      <b data-flow-field="firstName"></b>
+      <i data-flow-field="firstName"></i>
+    `
+    const data = signal({ firstName: 'Ada', lastName: 'Lovelace' })
+    const binding = bind({ root: data })
+    const moved = document.querySelector('b')
+    const peer = document.querySelector('i')
+    try {
+      expect(trace('firstName').map(entry => entry.element)).toEqual([moved, peer])
+      moved.setAttribute('data-flow-field', 'lastName')
+      binding.rebindListItem(moved)
+      await binding.whenIdle()
+      expect(trace('firstName').map(entry => entry.element)).toEqual([peer])
+      expect(trace('lastName').map(entry => entry.element)).toEqual([moved])
+
+      data.lastName = 'Byron'
+      await binding.whenIdle()
+      expect(trace('lastName').map(entry => entry.value)).toEqual(['Byron'])
+    } finally {
+      binding.destroy()
+    }
+    expect(trace('firstName')).toEqual([])
+    expect(trace('lastName')).toEqual([])
+  })
+
+  it('releases the recorded path even if the attribute has already changed', () => {
+    document.body.innerHTML = '<b data-flow-field="oldPath"></b>'
+    const binding = bind({ root: signal({ oldPath: 'before' }) })
+    document.querySelector('b').setAttribute('data-flow-field', 'newPath')
+    binding.destroy()
+    expect(trace('oldPath')).toEqual([])
+  })
+
   it('destroy stops field effects and removes public trace entries', async () => {
     document.body.innerHTML = '<h1 data-flow-field="title"></h1>'
     const data = signal({ title: 'Before' })
