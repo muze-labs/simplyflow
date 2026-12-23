@@ -1993,7 +1993,7 @@ var SimplyBind = class {
     const binding = this.bindings.get(element2);
     if (binding) {
       this.bindings.delete(element2);
-      untrack(element2, this.getBindingPath(element2));
+      untrack(element2);
       destroy(binding);
       releaseDomBinding(element2, flush);
     }
@@ -2032,28 +2032,24 @@ function runTransformerStack(transformers, context) {
   }
   return next?.(context);
 }
-var tracking = /* @__PURE__ */ new Map();
+var contextsByPath = /* @__PURE__ */ new Map();
+var groupByElement = /* @__PURE__ */ new WeakMap();
 function track(el, context) {
   untrack(el);
-  if (!tracking.has(context.path)) {
-    tracking.set(context.path, [context]);
-  } else {
-    tracking.get(context.path).push(context);
+  let group = contextsByPath.get(context.path);
+  if (!group) {
+    group = /* @__PURE__ */ new Map();
+    contextsByPath.set(context.path, group);
   }
+  group.set(el, context);
+  groupByElement.set(el, group);
 }
-function untrack(el, path2) {
-  if (path2) {
-    let list2 = tracking.get(path2);
-    if (list2) {
-      list2 = list2.filter((context) => context.element !== el);
-      tracking.set(path2, list2);
-    }
-    return;
+function untrack(el) {
+  const group = groupByElement.get(el);
+  if (group) {
+    group.delete(el);
+    groupByElement.delete(el);
   }
-  tracking.forEach((list2, trackedPath) => {
-    list2 = list2.filter((context) => context.element !== el);
-    tracking.set(trackedPath, list2);
-  });
 }
 function templateCommandValue(value, path2, index) {
   if (!value || value[0] !== ":") {
