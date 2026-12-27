@@ -3,6 +3,7 @@ import { signal as domSignal } from '@muze-labs/simplyflow-bind/dom'
 import { DEP } from '@muze-labs/simplyflow-state/symbols'
 import {
   signal,
+  trackRows,
   createSignal,
   registerSignal,
   getSignal,
@@ -1456,5 +1457,37 @@ describe('state API oversight fixes', () => {
 
     expect(second.current).toBe(2)
     destroy(second)
+  })
+})
+
+describe('trackRows', () => {
+  it('handles shared membership, duplicates, holes, batches and disposal', () => {
+    const shared = signal({v:1})
+    const a = signal([raw(shared), raw(shared)])
+    const b = signal([shared, null, 2])
+    const readA = jest.fn(()=>trackRows(a, ['v']).map(row=>raw(row)?.v))
+    const readB = jest.fn(()=>trackRows(b, ['v']).map(row=>raw(row)?.v))
+    const first = effect(readA)
+    const second = effect(readB)
+    batch(()=>{
+      shared.v = 2
+      shared.v = 3
+    })
+    expect(readA).toHaveBeenCalledTimes(2)
+    expect(readB).toHaveBeenCalledTimes(2)
+    expect(first.current).toEqual([3,3])
+    a.pop()
+    shared.v = 4
+    expect(first.current).toEqual([4])
+    a.pop()
+    readA.mockClear()
+    shared.v = 5
+    expect(readA).not.toHaveBeenCalled()
+    expect(second.current[0]).toBe(5)
+    destroy(second)
+    readB.mockClear()
+    shared.v = 6
+    expect(readB).not.toHaveBeenCalled()
+    destroy(first)
   })
 })

@@ -151,7 +151,7 @@ const data = simply.signal({ title: 'Hello' })
 simply.bind({ root: data })
 
 const table = simply.model({ data: [] })
-table.addEffect(simply.model.sort({ property: 'title' }))
+table.addEffect(simply.model.sort({ sortBy: 'title' }))
 ```
 
 The browser bundle also intentionally provides global `html` and `css` template tags. They return strings, but many code editors recognize these tag names and provide syntax highlighting inside template literals:

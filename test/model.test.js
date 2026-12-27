@@ -1,6 +1,6 @@
 import { jest } from '@jest/globals'
 import { model, sort, paging, filter, columns, scroll } from '@muze-labs/simplyflow-model'
-import { effect, signal } from '@muze-labs/simplyflow-state'
+import { effect, signal, batch, raw, trace, isSignal } from '@muze-labs/simplyflow-state'
 
 const wait = (ms = 80) => new Promise(resolve => setTimeout(resolve, ms))
 
@@ -523,5 +523,222 @@ describe('model API oversight fixes', () => {
     expect(m.view.current).toEqual([
       { id: 1, name: 'Ada' }
     ])
+  })
+})
+
+describe('collection tracking and virtual rows', () => {
+  it('sorts raw collections again on revision or replacement', async () => {
+    const data = [{value:2}, {value:1}]
+    const m = model({data})
+    m.addEffect(sort({sortBy:'value', track:'collection'}))
+    expect(m.view.current[0].value).toBe(1)
+    data[0].value = 0
+    m.state.options.sort.revision++
+    await wait()
+    expect(m.view.current[0].value).toBe(0)
+    m.state.data = [{value:10}, {value:4}]
+    await wait()
+    expect(m.view.current[0].value).toBe(4)
+    m.destroy()
+  })
+
+  it('updates a default sort on a field edit', async () => {
+    const m = model({data:[{value:3},{value:1}]})
+    m.addEffect(sort({sortBy:'value'}))
+    m.state.data[0].value = 0
+    await wait()
+    expect(m.view.current[0].value).toBe(0)
+    m.destroy()
+  })
+
+  it('filters a collection again on revision', async () => {
+    const data = [{on:true},{on:false}]
+    const m = model({data})
+    m.addEffect(filter({name:'shown', enabled:true, track:'collection', matches:row=>row.on}))
+    data[0].on = false
+    m.state.options.shown.revision++
+    await wait()
+    expect(m.view.current).toHaveLength(0)
+    m.destroy()
+  })
+
+  it('keeps object identity and column order when a middle key returns', () => {
+    const m = model({data:[{a:1,b:2,c:3}]})
+    m.addEffect(columns({a:{},b:{},c:{}}, {sync:true}))
+    const row = m.view.current[0]
+    m.state.options.columns.b.visible = false
+    expect(Object.keys(row)).toEqual(['a','c'])
+    m.state.options.columns.b.visible = true
+    expect(m.view.current[0]).toBe(row)
+    expect(Object.keys(row)).toEqual(['a','b','c'])
+    m.destroy()
+  })
+
+  it('counts visual rows, includes a partial final row and supports an empty list', () => {
+    const scrollbar = document.createElement('div')
+    const m = model({data:Array.from({length:13}, (_,i)=>i)})
+    m.addEffect(scroll({rowHeight:26, itemsPerRow:3, rowCount:2, offset:1, scrollbar}))
+    expect(m.view.current).toEqual([3,4,5,6,7,8])
+    expect(scrollbar.style.height).toBe('130px')
+    m.state.options.scroll.offset = 99
+    expect(m.view.current).toEqual([9,10,11,12])
+    m.state.data = []
+    expect(m.view.current).toEqual([])
+    expect(scrollbar.style.height).toBe('0px')
+    m.destroy()
+  })
+
+  it('observes resize, coalesces scroll and disposes pending work', () => {
+    const port = document.createElement('div')
+    const remove = jest.spyOn(port, 'removeEventListener')
+    const old = window.ResizeObserver
+    const disconnect = jest.fn()
+    let resize
+    window.ResizeObserver = class {
+      constructor(fn) {resize = fn}
+      observe() {}
+      disconnect() {disconnect()}
+    }
+    const raf = jest.spyOn(window, 'requestAnimationFrame').mockReturnValue(42)
+    const cancel = jest.spyOn(window, 'cancelAnimationFrame')
+    const m = model({data:[1,2,3,4,5]})
+    try {
+      let height = 52
+      port.getBoundingClientRect = () => ({height})
+      m.addEffect(scroll({container:port,rowHeight:26}))
+      height = 78
+      resize()
+      resize()
+      expect(raf).toHaveBeenCalledTimes(1)
+      raf.mock.calls[0][0]()
+      expect(m.view.current).toEqual([1,2,3])
+      port.dispatchEvent(new Event('scroll'))
+      m.destroy()
+      expect(cancel).toHaveBeenCalledWith(42)
+      expect(disconnect).toHaveBeenCalledTimes(1)
+      expect(remove).toHaveBeenCalledWith('scroll', expect.any(Function))
+    } finally {
+      m.destroy()
+      window.ResizeObserver = old
+      jest.restoreAllMocks()
+    }
+  })
+})
+
+describe('automatic row tracking', () => {
+  it('indexes the current sort key without subscribing to each field', async () => {
+    const m = model({data: [{title:'B', year:1}, {title:'A', year:2}]})
+    m.addEffect(sort({sortBy:'title'}))
+    const row = m.state.data[0]
+    const first = m.view.current
+    expect(trace(row, 'title')).toHaveLength(0)
+    row.year = 3
+    await wait()
+    expect(m.view.current).toBe(first)
+    row.title = '0'
+    await wait()
+    expect(m.view.current[0]).toBe(row)
+    m.state.options.sort.sortBy = 'year'
+    await wait()
+    const byYear = m.view.current
+    expect(byYear[1]).toBe(row)
+    row.title = 'Z'
+    await wait()
+    expect(m.view.current).toBe(byYear)
+    row.year = 0
+    await wait()
+    expect(m.view.current[0]).toBe(row)
+    m.destroy()
+  })
+
+  it('avoids proxy reads in a default sort following a reactive filter', async () => {
+    const m = model({data:[{v:2, on:true}, {v:1, on:true}]})
+    m.addEffect(filter({name:'visible', enabled:true, matches:r=>r.on}))
+    const filtered = m.view
+    m.addEffect(sort({sortBy:'v'}))
+    const row = m.state.data[0]
+    expect(trace(row, 'v')).toHaveLength(0)
+    expect(filtered.current[0]).toBe(row)
+    row.v = 0
+    await wait()
+    expect(m.view.current[0]).toBe(row)
+    m.destroy()
+  })
+
+  it('updates membership on replacement, splice, truncation and array replacement', async () => {
+    const m = model({data:[{v:1}, {v:2}]})
+    m.addEffect(sort({sortBy:'v'}))
+    const old = m.state.data[0]
+    m.state.data[0] = {v:3}
+    await wait()
+    const replaced = m.view.current
+    expect(replaced.map(r=>r.v)).toEqual([2,3])
+    old.v = 8
+    await wait()
+    expect(m.view.current).toBe(replaced)
+    batch(() => {
+      m.state.data.splice(0, 1, {v:5}, {v:4})
+      m.state.data.length = 2
+    })
+    await wait()
+    expect(m.view.current.map(r=>r.v)).toEqual([4,5])
+    const removed = m.state.data[0]
+    m.state.data = [{v:3}, {v:7}]
+    await wait()
+    const fresh = m.view.current
+    removed.v = 12
+    await wait()
+    expect(m.view.current).toBe(fresh)
+    m.state.data[1].v = 1
+    await wait()
+    expect(m.view.current.map(r=>r.v)).toEqual([1,3])
+    m.destroy()
+  })
+
+  it('keeps ordinary reads for undeclared nested callbacks and explicit field mode', async () => {
+    const m = model({data:[{info:{score:1}}, {info:{score:2}}]})
+    m.addEffect(filter({name:'shown', enabled:true, fields:['info'], matches:r=>r.info.score>0}))
+    m.addEffect(sort({sortBy:'info', sortFn:(a,b)=>a.info.score-b.info.score}))
+    const row = m.state.data[0]
+    row.info.score = 3
+    await wait()
+    expect(m.view.current[1]).toBe(row)
+    row.info.score = 0
+    await wait(140)
+    expect(m.view.current).toHaveLength(1)
+    m.destroy()
+
+    const manual = model({data:[{v:1},{v:2}]})
+    manual.addEffect(sort({sortBy:'v', track:'field'}))
+    expect(trace(manual.state.data[0], 'v')).toHaveLength(1)
+    manual.destroy()
+  })
+
+  it('indexes declared custom comparisons and filters and observes option changes', async () => {
+    const data = [{year:2021, available:true}, {year:2023, available:true}]
+    const m = model({data})
+    const matches = jest.fn(r=>r.available && r.year>=2020)
+    m.addEffect(filter({name:'shown', enabled:true, track:'indexed', fields:['available','year'], matches}))
+    m.addEffect(sort({sortBy:'newest', track:'indexed', fields:['year'], sortFn:(a,b)=>b.year-a.year}))
+    expect(isSignal(matches.mock.calls[0][0])).toBe(false)
+    expect(raw(m.view.current[0])).toBe(data[1])
+    const row = m.state.data[0]
+    row.title = 'new title'
+    await wait()
+    expect(matches).toHaveBeenCalledTimes(2)
+    row.year = 2025
+    await wait(140)
+    expect(m.view.current[0]).toBe(row)
+    delete row.available
+    await wait(140)
+    expect(m.view.current).toHaveLength(1)
+    m.state.options.shown.enabled = false
+    await wait(140)
+    expect(m.view.current).toHaveLength(2)
+    const calls = matches.mock.calls.length
+    row.available = true
+    await wait()
+    expect(matches).toHaveBeenCalledTimes(calls)
+    m.destroy()
   })
 })

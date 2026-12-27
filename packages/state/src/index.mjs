@@ -62,7 +62,7 @@ function readTarget(target, property) {
 
 function bindMethod(target, receiver, value) {
     if (
-        target instanceof HTMLElement
+        (typeof HTMLElement !== 'undefined' && target instanceof HTMLElement)
         || target instanceof Number
         || target instanceof String
         || target instanceof Boolean
@@ -562,6 +562,64 @@ function callTracers(kind, ...params) {
 let batchedListeners = new Set()
 let batchDepth = 0
 
+// A bulk operation can read raw rows after declaring its dependencies.
+// Share membership across operations on the same input. A row edit only
+// visits subscriptions for the changed key, even across different models.
+const rowMembers = new WeakMap()
+const rowFields = new Map()
+const arrayContents = Symbol('array contents')
+
+/**
+ * Track structural edits and writes to the declared top-level row fields.
+ * Returns raw records for a synchronous bulk read within an effect.
+ */
+export function trackRows(rows, fields) {
+    const source = raw(rows)
+    const compute = computeStack.at(-1)
+    if (!compute || !isSignal(rows) || !Array.isArray(source)) {
+        return rows
+    }
+
+    notifyGet(rows, arrayContents)
+    let index = rowMembers.get(rows)
+    if (!index) {
+        const members = new WeakSet()
+        let records = source
+        for (let i = 0; i < source.length; i++) {
+            const row = source[i]
+            const record = raw(row)
+            // A preceding filter can return an array of proxies. Unwrap
+            // once, without changing its result or copying plain arrays.
+            if (isObjectLike(row) && row !== record) {
+                if (records === source) records = source.slice()
+                records[i] = record
+            }
+            if (isObjectLike(record)) members.add(record)
+        }
+        index = {members, records}
+        rowMembers.set(rows, index)
+    }
+
+    compute.rowSubscriptions ??= []
+    for (const field of fields) {
+        const key = typeof field === 'symbol' ? field : String(field)
+        if (!rowFields.has(key)) rowFields.set(key, new Set())
+        const subscription = {compute, members: index.members, key}
+        rowFields.get(key).add(subscription)
+        compute.rowSubscriptions.push(subscription)
+    }
+    return index.records
+}
+
+function clearRowSubscriptions(compute) {
+    for (const subscription of compute.rowSubscriptions) {
+        const group = rowFields.get(subscription.key)
+        group.delete(subscription)
+        if (!group.size) rowFields.delete(subscription.key)
+    }
+    delete compute.rowSubscriptions
+}
+
 /**
  * Triggers effects that depend on the changed signal properties in context.
  *
@@ -579,7 +637,25 @@ export function notifySet(self, context = new Map()) {
     }
 
     const listeners = new Set()
+    if (Array.isArray(self) && context.size) {
+        rowMembers.delete(self)
+        for (const listener of listenersFor(self, arrayContents)) {
+            addContextChange(listener, arrayContents, {})
+            listeners.add(listener)
+        }
+    }
     context.forEach((change, property) => {
+        const group = rowFields.get(property)
+        if (group) {
+            const row = raw(self)
+            for (const {compute, members} of group) {
+                if (members.has(row)) {
+                    addContextChange(compute, property, change)
+                    listeners.add(compute)
+                }
+            }
+        }
+
         for (const listener of listenersFor(self, property)) {
             // Avoid makeContext() here: notifySet() is a hot path and this loop
             // can run once per changed property per listener. Writing directly
@@ -697,6 +773,7 @@ function setListeners(self, property, compute) {
 }
 
 function clearListeners(compute) {
+    if (compute.rowSubscriptions) clearRowSubscriptions(compute)
     const dependencies = computeMap.get(compute)
     if (!dependencies) {
         return

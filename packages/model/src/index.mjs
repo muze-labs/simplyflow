@@ -1,6 +1,8 @@
+import * as state from '@muze-labs/simplyflow-state'
 import { signal, isSignal, raw, throttledEffect, batch, effect, destroy } from '@muze-labs/simplyflow-state'
 
 const destroyedModels = new WeakSet()
+const cleanups = new WeakMap()
 
 /**
  * This class implements a pluggable data model, where you can
@@ -61,6 +63,8 @@ class SimplyFlowModel {
 			return
 		}
 		destroyedModels.add(raw(this))
+		for (const cleanup of cleanups.get(raw(this)) || []) cleanup()
+		cleanups.delete(raw(this))
 		for (const output of this.effects.toReversed()) {
 			destroy(output)
 		}
@@ -71,47 +75,61 @@ export function model(options) {
 	return new SimplyFlowModel(options)
 }
 
+// Only the built-in comparator has a known read set. Custom callbacks
+// retain ordinary signal reads unless the caller declares all their fields.
+function inputRows(data, options, sortKey) {
+	const rows = data.current
+	const mode = options.track
+	if (mode === 'collection') {
+		void options.revision
+		return raw(rows)
+	}
+	// Older state packages still support the ordinary proxy path.
+	if (mode === 'field' || !state.trackRows) return rows
+
+	if (sortKey !== undefined) return state.trackRows(rows, [sortKey])
+	// Filter options are open-ended. Existing callbacks may already use
+	// an option called fields for their own purposes.
+	if (mode !== 'indexed') return rows
+	const fields = options.fields
+	if (!Array.isArray(fields) || !fields.length) return rows
+	return state.trackRows(rows, fields)
+}
+
+function comparator(key, direction) {
+	const sign = direction === 'asc' ? 1 : -1
+	return (a, b) => {
+		const x = a?.[key], y = b?.[key]
+		if (x === y) return 0
+		if (x === undefined || x > y) return sign
+		if (y === undefined || x < y) return -sign
+		return 0
+	}
+}
+
 /**
  * Returns a function for model.addEffect that sorts the input data
  * 
  * Options:
  * - direction (string) default 'asc' - change to 'desc' to sort in descending order
  * - sortBy (string) (optional) - used by the default sorting function to select the property to sort on
+ * - Built-in sorts automatically index sortBy. For custom sortFn, supply
+ *   track: 'indexed' and fields with all top-level keys.
+ * - track: 'field' forces ordinary proxy reads.
+ * - track: 'collection' reads raw rows. Replace the array or increment
+ *   state.options.sort.revision after changing records in place.
  * - sortFn (function) (required - set by default) - the sort function to use
  */
 export function sort(options={}) {
 	return function(data) {
 		// initialize the sort options, only gets called once
-		this.state.options.sort = Object.assign({
-			direction: 'asc',
-			sortBy: null,
-			sortFn: ((a,b) => {
-				const sort = this.state.options.sort
-				const sortBy = sort.sortBy
-				if (!sort.sortBy) {
-					return 0
-				}
-				const direction = sort.sortDirection || sort.direction || 'asc'
-				const larger = direction == 'asc' ? 1 : -1
-				const smaller = direction == 'asc' ? -1 : 1
-				if (typeof a?.[sortBy] === 'undefined') {
-					if (typeof b?.[sortBy] === 'undefined') {
-						return 0
-					}
-					return larger
-				}
-				if (typeof b?.[sortBy] === 'undefined') {
-					return smaller
-				}
-				if (a[sortBy]<b[sortBy]) {
-					return smaller
-				} else if (a[sortBy]>b[sortBy]) {
-					return larger
-				} else {
-					return 0
-				}
-			})
-		}, options);
+		const defaultSort = (a, b) => {
+			const sort = this.state.options.sort
+			return sort.sortBy ? comparator(sort.sortBy, sort.sortDirection || sort.direction)(a, b) : 0
+		}
+		this.state.options.sort = {
+			direction: 'asc', sortBy: null, sortFn: defaultSort, revision: 0, ...options
+		}
 		// then return the effect, which is called when
 		// either the data or the sort options change
 		return throttledEffect(() => {
@@ -122,7 +140,11 @@ export function sort(options={}) {
 				// then call the raw comparator with the model as `this`.
 				const trackedSortFn = sort.sortFn
 				const sortFn = raw(sort).sortFn || trackedSortFn
-				return data.current.toSorted((a, b) => sortFn.call(this, a, b))
+				const compare = sortFn === defaultSort
+					? comparator(sort.sortBy, direction)
+					: (a, b) => sortFn.call(this, a, b)
+				const key = sortFn === defaultSort ? sort.sortBy : undefined
+				return inputRows(data, sort, key).toSorted(compare)
 			}
 			return data.current
 		}, 50)
@@ -171,6 +193,9 @@ export function paging(options={}) {
  * Options:
  * - name (string) (required) - the name of this filter, must be unique
  * - matches (function) (required) - the filter function to apply to the data
+ * - track: 'indexed' with fields listing all top-level keys read by matches.
+ *   Omit it or use track: 'field' to track callback reads.
+ * - track: 'collection' uses the same revision convention as sort
  * - enabled (bool) (required) - filter is applied only when enabled is set to true
  */
 export function filter(options) {
@@ -184,7 +209,7 @@ export function filter(options) {
 		if (this.state.options[options.name]) {
 			throw new Error('a filter with this name already exists on this model')
 		}
-		this.state.options[options.name] = options
+		this.state.options[options.name] = options.track === 'collection' ? {revision: 0, ...options} : options
 		return throttledEffect(() => {
 			const filterOptions = this.state.options[options.name]
 			if (filterOptions.enabled) {
@@ -194,7 +219,7 @@ export function filter(options) {
 				// with the model as `this`.
 				const trackedMatches = filterOptions.matches
 				const matches = raw(filterOptions).matches || trackedMatches
-				return data.current.filter(row => matches.call(this, row))
+				return inputRows(data, filterOptions).filter(row => matches.call(this, row))
 			}
 			return data.current
 		}, 50)
@@ -211,7 +236,7 @@ export function filter(options) {
  * property must be an object with an optional `visible` property. Columns are visible by
  * default; set `visible` to false to filter the property out.
  */
-export function columns(options={}) {
+export function columns(options={}, {sync = false} = {}) {
 	const columnOptions = options?.columns && typeof options.columns === 'object'
 		? options.columns
 		: options
@@ -223,15 +248,13 @@ export function columns(options={}) {
 	return function(data) {
 		this.state.options.columns = columnOptions
 		const projections = new WeakMap()
-		return throttledEffect(() => {
+		const project = () => {
 			const visibleKeys = []
-			const visible = new Set()
 			const columns = this.state.options.columns
 
 			for (let key of Object.keys(columns)) {
 				if (columns[key]?.visible !== false) {
 					visibleKeys.push(key)
-					visible.add(key)
 				}
 			}
 
@@ -247,86 +270,86 @@ export function columns(options={}) {
 					}
 				}
 
+				// Reinsert changed keys in schema order without replacing the object.
+				const keys = Object.keys(result)
+				if (keys.some((key, i) => key !== visibleKeys[i])) {
+					for (const key of keys) delete result[key]
+				}
 				for (let key of visibleKeys) {
 					const value = input?.[key] ?? null
 					if (result[key] !== value) {
 						result[key] = value
 					}
 				}
-				for (let key of Object.keys(result)) {
-					if (!visible.has(key)) {
-						delete result[key]
-					}
-				}
 				return result
 			})
-		}, 50)
+		}
+		return sync ? effect(project) : throttledEffect(project, 50)
 	}
 }
 
 /**
- * Returns a function for use with model.addEffect, with the given options set
- * as model.options.scroll. The effect will return a slice of the input data, which
- * makes it easy to render just a part (slice) of the whole data.
- * 
- * Options are:
- * - offset (int) default 0 (optional) - the offset in the data to start the slice
- * - rowCount (int) default 20 (optional / calculated) - the number of rows in the slice
- * - rowHeight (int) default 26 (optional) - the height of a single row in pixels
- * - itemsPerRow (int) default 1 (optional) - the number of items on a single row
- * - size (int) default data.current.length (calculated) - how many rows inside data.current before slicing
- * - scrollbar (HTMLElement) defualt null (optional) - if set, an effect is added to update this elements 
- * 	 height if data.current.length changes
- * - container (HTMLElement) default null (optional) - if set, a scroll listener is added to this element, 
- *   which will update the options.offset signal and trigger the slice effect. It will also set the rowCount.
+ * Return a window of data. Offset and rowCount count visual rows, each
+ * containing itemsPerRow consecutive records. The final row can be partial.
+ * Pass a container for uniform-height lists, or supply offset and rowCount
+ * directly when a renderer measures rows. Explicit updates are synchronous.
  */
-export function scroll(options) {
-
+export function scroll(options = {}) {
 	return function(data) {
-		this.state.options.scroll = Object.assign({
-			offset: 0,
-			rowHeight: 26,
-			rowCount: 20,
-			itemsPerRow: 1,
-			size: data.current.length
-		}, options)
-		const scrollOptions = this.state.options.scroll
-
-		const scrollbar = scrollOptions.scrollbar 
-			|| scrollOptions.container?.querySelector('[data-flow-scrollbar]')
-		if (scrollbar) {
-			if (scrollOptions.container) {
-				scrollOptions.container.addEventListener('scroll', (evt) => {
-					scrollOptions.offset = Math.floor(scrollOptions.container.scrollTop
-						/ (scrollOptions.rowHeight*scrollOptions.itemsPerRow)
-					)
+		this.state.options.scroll = {
+			offset: 0, rowHeight: 26, rowCount: 20, itemsPerRow: 1,
+			size: data.current.length, ...options
+		}
+		const settings = this.state.options.scroll
+		const container = raw(settings.container)
+		const scrollbar = raw(settings.scrollbar)
+			|| container?.querySelector('[data-flow-scrollbar]')
+		const height = () => Math.max(1, Number(settings.rowHeight) || 1)
+		const width = () => Math.max(1, Math.floor(settings.itemsPerRow) || 1)
+		const measure = () => batch(() => {
+			const pixels = container.clientHeight || container.getBoundingClientRect().height
+			settings.rowCount = Math.ceil(pixels / height())
+			settings.offset = Math.max(0, Math.floor(container.scrollTop / height()) || 0)
+		})
+		if (container) {
+			const win = container.ownerDocument?.defaultView || globalThis
+			let frame = null
+			const update = () => {
+				if (frame !== null) return
+				if (!win.requestAnimationFrame) return measure()
+				frame = win.requestAnimationFrame(() => {
+					frame = null
+					measure()
 				})
 			}
-
-			throttledEffect(() => {
-				scrollOptions.size = data.current.length * scrollOptions.rowHeight
-				scrollbar.style.height = scrollOptions.size + 'px'
-			}, 50)
+			const observer = win.ResizeObserver ? new win.ResizeObserver(update) : null
+			observer?.observe(container)
+			container.addEventListener('scroll', update, {passive: true})
+			const geometry = effect(measure)
+			const cleanup = () => {
+				if (frame !== null) win.cancelAnimationFrame(frame)
+				container.removeEventListener('scroll', update)
+				observer?.disconnect()
+				destroy(geometry)
+			}
+			const key = raw(this)
+			if (!cleanups.has(key)) cleanups.set(key, [])
+			cleanups.get(key).push(cleanup)
 		}
-
-		return throttledEffect(() => {
-			if (scrollOptions.container) {
-				//TODO: add a resize listener so that if the size of the container
-				// changes, the rowCount is calculated again
-				scrollOptions.rowCount = Math.ceil(
-					scrollOptions.container.getBoundingClientRect().height 
-					/ scrollOptions.rowHeight
-				)
+		return effect(() => {
+			const items = data.current
+			const perRow = width()
+			const rows = Math.ceil(items.length / perRow)
+			if (scrollbar) {
+				const size = rows * height()
+				settings.size = size
+				scrollbar.style.height = size + 'px'
 			}
-			scrollOptions.data = data.current
-			let start = Math.min(scrollOptions.offset, data.current.length-1)
-			let end   = start + scrollOptions.rowCount
-			if (end > data.current.length) {
-				end   = data.current.length
-				// A negative slice start would omit the first rows of a short list.
-				start = Math.max(0, end - scrollOptions.rowCount)
-			}
-			return data.current.slice(start, end)
-		}, 50)
+			settings.data = items
+			const count = Math.max(0, Math.floor(settings.rowCount) || 0)
+			const offset = Math.max(0, Math.floor(settings.offset) || 0)
+			const start = Math.min(offset, Math.max(0, rows - count))
+			return items.slice(start * perRow, (start + count) * perRow)
+		})
 	}
 }
