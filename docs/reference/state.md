@@ -84,6 +84,15 @@ Runs `fn` without collecting signal dependencies.
 state.untracked(() => data.count)
 ```
 
+## `trackRows(rows, fields)`
+
+Inside an effect, pass a signal array and a list of top-level row keys.
+The returned records are for synchronous, read-only bulk operations.
+The effect observes array edits and writes through signals to the declared
+keys of current members. Membership is shared by operations on the same
+signal array. Replacing the input or changing the field list on the next
+run replaces the subscriptions. Destroying the effect releases them.
+
 ## Signal helpers
 
 | Function | Description |

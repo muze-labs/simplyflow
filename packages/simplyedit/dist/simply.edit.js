@@ -42,7 +42,7 @@ function readTarget(target, property) {
   return target?.[property];
 }
 function bindMethod(target, receiver, value) {
-  if (target instanceof HTMLElement || target instanceof Number || target instanceof String || target instanceof Boolean) {
+  if (typeof HTMLElement !== "undefined" && target instanceof HTMLElement || target instanceof Number || target instanceof String || target instanceof Boolean) {
     return value.bind(target);
   }
   return value.bind(receiver);
@@ -350,6 +350,17 @@ function callTracers(kind, ...params) {
 }
 var batchedListeners = /* @__PURE__ */ new Set();
 var batchDepth = 0;
+var rowMembers = /* @__PURE__ */ new WeakMap();
+var rowFields = /* @__PURE__ */ new Map();
+var arrayContents = Symbol("array contents");
+function clearRowSubscriptions(compute) {
+  for (const subscription of compute.rowSubscriptions) {
+    const group = rowFields.get(subscription.key);
+    group.delete(subscription);
+    if (!group.size) rowFields.delete(subscription.key);
+  }
+  delete compute.rowSubscriptions;
+}
 function notifySet(self, context = /* @__PURE__ */ new Map()) {
   if (!isSignal(self)) {
     throw new TypeError("simplyflow/state: notifySet() expects a signal as first argument");
@@ -358,7 +369,24 @@ function notifySet(self, context = /* @__PURE__ */ new Map()) {
     throw new TypeError("simplyflow/state: notifySet() expects context to be a Map; use makeContext()");
   }
   const listeners = /* @__PURE__ */ new Set();
+  if (Array.isArray(self) && context.size) {
+    rowMembers.delete(self);
+    for (const listener of listenersFor(self, arrayContents)) {
+      addContextChange(listener, arrayContents, {});
+      listeners.add(listener);
+    }
+  }
   context.forEach((change, property) => {
+    const group = rowFields.get(property);
+    if (group) {
+      const row = raw(self);
+      for (const { compute, members } of group) {
+        if (members.has(row)) {
+          addContextChange(compute, property, change);
+          listeners.add(compute);
+        }
+      }
+    }
     for (const listener of listenersFor(self, property)) {
       addContextChange(listener, property, change);
       listeners.add(listener);
@@ -436,6 +464,7 @@ function setListeners(self, property, compute) {
   dependencies.get(property).add(self);
 }
 function clearListeners(compute) {
+  if (compute.rowSubscriptions) clearRowSubscriptions(compute);
   const dependencies = computeMap.get(compute);
   if (!dependencies) {
     return;

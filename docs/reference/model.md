@@ -97,6 +97,39 @@ Options:
 
 The filter options are stored under `model.state.options[name]`, so extra custom options may live there too.
 
+## Tracking sort and filter dependencies
+
+The built-in comparator automatically indexes the current `sortBy` field.
+When a row belongs to several collections, editing its sort key through
+a signal updates each affected view. Structural edits such as replacing
+an array element, inserting a row or changing the length also update the view.
+
+Custom comparators and predicates track their individual signal reads by
+default. Set `track: 'indexed'` with a complete list of top-level fields to
+use raw records in a custom callback. The same options work for `sortFn`.
+
+```js
+table.addEffect(model.filter({
+  name: 'available',
+  enabled: true,
+  track: 'indexed',
+  fields: ['year', 'available'],
+  matches: film => film.available && film.year >= 2020
+}))
+```
+
+Missing or empty field lists on custom callbacks use ordinary signal reads.
+Keep this default for nested properties or callbacks with unknown dependencies.
+An incomplete list can leave the view stale. Update the list when replacing
+the callback. The option `track: 'field'` forces ordinary signal reads on
+any sort or filter.
+
+For explicit transactions, `track: 'collection'` observes replacement of
+the input array and an explicit revision. After in-place edits, including
+structural changes, increment `table.state.options.sort.revision` or the
+named filter's revision once. Direct writes to unproxied objects are invisible
+to automatic tracking. Call `table.destroy()` to release subscriptions.
+
 ## `paging(options)`
 
 Slices input data to a page.
@@ -139,6 +172,9 @@ A shorthand object shape is also supported:
 model.columns({ id: {}, name: {} })
 ```
 
+Use `columns(schema, {sync: true})` to project a small visible slice
+immediately instead of waiting for the default throttle.
+
 ## `scroll(options)`
 
 Returns a slice suitable for virtual scrolling.
@@ -154,3 +190,10 @@ Options include:
 | `size` | input length | Source size. |
 | `scrollbar` | — | Optional scrollbar element to update. |
 | `container` | — | Optional scrolling container. |
+
+With a container, the model uses a uniform row height and schedules scroll
+and resize updates on the next animation frame. A renderer with variable
+row heights can supply `offset` and `rowCount` directly without a container.
+These settings count visual rows and update the slice synchronously. Change
+both in a single state batch. The last slice may start earlier to fill the
+viewport. Destroying the model disconnects its observer and scroll listener.

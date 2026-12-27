@@ -26,6 +26,7 @@
     signals: () => signals,
     throttledEffect: () => throttledEffect,
     trace: () => trace,
+    trackRows: () => trackRows,
     untracked: () => untracked
   });
 
@@ -73,7 +74,7 @@
     return target?.[property];
   }
   function bindMethod(target, receiver, value) {
-    if (target instanceof HTMLElement || target instanceof Number || target instanceof String || target instanceof Boolean) {
+    if (typeof HTMLElement !== "undefined" && target instanceof HTMLElement || target instanceof Number || target instanceof String || target instanceof Boolean) {
       return value.bind(target);
     }
     return value.bind(receiver);
@@ -414,6 +415,50 @@
   }
   var batchedListeners = /* @__PURE__ */ new Set();
   var batchDepth = 0;
+  var rowMembers = /* @__PURE__ */ new WeakMap();
+  var rowFields = /* @__PURE__ */ new Map();
+  var arrayContents = Symbol("array contents");
+  function trackRows(rows, fields) {
+    const source = raw(rows);
+    const compute = computeStack.at(-1);
+    if (!compute || !isSignal(rows) || !Array.isArray(source)) {
+      return rows;
+    }
+    notifyGet(rows, arrayContents);
+    let index = rowMembers.get(rows);
+    if (!index) {
+      const members = /* @__PURE__ */ new WeakSet();
+      let records = source;
+      for (let i = 0; i < source.length; i++) {
+        const row = source[i];
+        const record = raw(row);
+        if (isObjectLike(row) && row !== record) {
+          if (records === source) records = source.slice();
+          records[i] = record;
+        }
+        if (isObjectLike(record)) members.add(record);
+      }
+      index = { members, records };
+      rowMembers.set(rows, index);
+    }
+    compute.rowSubscriptions ??= [];
+    for (const field2 of fields) {
+      const key = typeof field2 === "symbol" ? field2 : String(field2);
+      if (!rowFields.has(key)) rowFields.set(key, /* @__PURE__ */ new Set());
+      const subscription = { compute, members: index.members, key };
+      rowFields.get(key).add(subscription);
+      compute.rowSubscriptions.push(subscription);
+    }
+    return index.records;
+  }
+  function clearRowSubscriptions(compute) {
+    for (const subscription of compute.rowSubscriptions) {
+      const group = rowFields.get(subscription.key);
+      group.delete(subscription);
+      if (!group.size) rowFields.delete(subscription.key);
+    }
+    delete compute.rowSubscriptions;
+  }
   function notifySet(self, context = /* @__PURE__ */ new Map()) {
     if (!isSignal(self)) {
       throw new TypeError("simplyflow/state: notifySet() expects a signal as first argument");
@@ -422,7 +467,24 @@
       throw new TypeError("simplyflow/state: notifySet() expects context to be a Map; use makeContext()");
     }
     const listeners = /* @__PURE__ */ new Set();
+    if (Array.isArray(self) && context.size) {
+      rowMembers.delete(self);
+      for (const listener of listenersFor(self, arrayContents)) {
+        addContextChange(listener, arrayContents, {});
+        listeners.add(listener);
+      }
+    }
     context.forEach((change, property) => {
+      const group = rowFields.get(property);
+      if (group) {
+        const row = raw(self);
+        for (const { compute, members } of group) {
+          if (members.has(row)) {
+            addContextChange(compute, property, change);
+            listeners.add(compute);
+          }
+        }
+      }
       for (const listener of listenersFor(self, property)) {
         addContextChange(listener, property, change);
         listeners.add(listener);
@@ -503,6 +565,7 @@
     dependencies.get(property).add(self);
   }
   function clearListeners(compute) {
+    if (compute.rowSubscriptions) clearRowSubscriptions(compute);
     const dependencies = computeMap.get(compute);
     if (!dependencies) {
       return;
@@ -2487,6 +2550,7 @@
     sort: () => sort
   });
   var destroyedModels = /* @__PURE__ */ new WeakSet();
+  var cleanups = /* @__PURE__ */ new WeakMap();
   var SimplyFlowModel = class {
     /**
      * Creates a new datamodel, with a state property that contains
@@ -2537,6 +2601,8 @@
         return;
       }
       destroyedModels.add(raw(this));
+      for (const cleanup of cleanups.get(raw(this)) || []) cleanup();
+      cleanups.delete(raw(this));
       for (const output of this.effects.toReversed()) {
         destroy(output);
       }
@@ -2545,45 +2611,52 @@
   function model(options) {
     return new SimplyFlowModel(options);
   }
+  function inputRows(data, options, sortKey) {
+    const rows = data.current;
+    const mode = options.track;
+    if (mode === "collection") {
+      void options.revision;
+      return raw(rows);
+    }
+    if (mode === "field" || !trackRows) return rows;
+    if (sortKey !== void 0) return trackRows(rows, [sortKey]);
+    if (mode !== "indexed") return rows;
+    const fields = options.fields;
+    if (!Array.isArray(fields) || !fields.length) return rows;
+    return trackRows(rows, fields);
+  }
+  function comparator(key, direction) {
+    const sign = direction === "asc" ? 1 : -1;
+    return (a, b) => {
+      const x = a?.[key], y = b?.[key];
+      if (x === y) return 0;
+      if (x === void 0 || x > y) return sign;
+      if (y === void 0 || x < y) return -sign;
+      return 0;
+    };
+  }
   function sort(options = {}) {
     return function(data) {
-      this.state.options.sort = Object.assign({
+      const defaultSort = (a, b) => {
+        const sort2 = this.state.options.sort;
+        return sort2.sortBy ? comparator(sort2.sortBy, sort2.sortDirection || sort2.direction)(a, b) : 0;
+      };
+      this.state.options.sort = {
         direction: "asc",
         sortBy: null,
-        sortFn: (a, b) => {
-          const sort2 = this.state.options.sort;
-          const sortBy = sort2.sortBy;
-          if (!sort2.sortBy) {
-            return 0;
-          }
-          const direction = sort2.sortDirection || sort2.direction || "asc";
-          const larger = direction == "asc" ? 1 : -1;
-          const smaller = direction == "asc" ? -1 : 1;
-          if (typeof a?.[sortBy] === "undefined") {
-            if (typeof b?.[sortBy] === "undefined") {
-              return 0;
-            }
-            return larger;
-          }
-          if (typeof b?.[sortBy] === "undefined") {
-            return smaller;
-          }
-          if (a[sortBy] < b[sortBy]) {
-            return smaller;
-          } else if (a[sortBy] > b[sortBy]) {
-            return larger;
-          } else {
-            return 0;
-          }
-        }
-      }, options);
+        sortFn: defaultSort,
+        revision: 0,
+        ...options
+      };
       return throttledEffect(() => {
         const sort2 = this.state.options.sort;
         const direction = sort2?.sortDirection || sort2?.direction;
         if (sort2?.sortBy && direction) {
           const trackedSortFn = sort2.sortFn;
           const sortFn = raw(sort2).sortFn || trackedSortFn;
-          return data.current.toSorted((a, b) => sortFn.call(this, a, b));
+          const compare = sortFn === defaultSort ? comparator(sort2.sortBy, direction) : (a, b) => sortFn.call(this, a, b);
+          const key = sortFn === defaultSort ? sort2.sortBy : void 0;
+          return inputRows(data, sort2, key).toSorted(compare);
         }
         return data.current;
       }, 50);
@@ -2622,19 +2695,19 @@
       if (this.state.options[options.name]) {
         throw new Error("a filter with this name already exists on this model");
       }
-      this.state.options[options.name] = options;
+      this.state.options[options.name] = options.track === "collection" ? { revision: 0, ...options } : options;
       return throttledEffect(() => {
         const filterOptions = this.state.options[options.name];
         if (filterOptions.enabled) {
           const trackedMatches = filterOptions.matches;
           const matches = raw(filterOptions).matches || trackedMatches;
-          return data.current.filter((row) => matches.call(this, row));
+          return inputRows(data, filterOptions).filter((row) => matches.call(this, row));
         }
         return data.current;
       }, 50);
     };
   }
-  function columns(options = {}) {
+  function columns(options = {}, { sync = false } = {}) {
     const columnOptions = options?.columns && typeof options.columns === "object" ? options.columns : options;
     if (!columnOptions || typeof columnOptions !== "object" || Object.keys(columnOptions).length === 0) {
       throw new Error("columns requires options to be an object with at least one property");
@@ -2642,14 +2715,12 @@
     return function(data) {
       this.state.options.columns = columnOptions;
       const projections = /* @__PURE__ */ new WeakMap();
-      return throttledEffect(() => {
+      const project = () => {
         const visibleKeys = [];
-        const visible = /* @__PURE__ */ new Set();
         const columns2 = this.state.options.columns;
         for (let key of Object.keys(columns2)) {
           if (columns2[key]?.visible !== false) {
             visibleKeys.push(key);
-            visible.add(key);
           }
         }
         return data.current.map((input2) => {
@@ -2661,61 +2732,82 @@
               projections.set(source, result);
             }
           }
+          const keys = Object.keys(result);
+          if (keys.some((key, i) => key !== visibleKeys[i])) {
+            for (const key of keys) delete result[key];
+          }
           for (let key of visibleKeys) {
             const value = input2?.[key] ?? null;
             if (result[key] !== value) {
               result[key] = value;
             }
           }
-          for (let key of Object.keys(result)) {
-            if (!visible.has(key)) {
-              delete result[key];
-            }
-          }
           return result;
         });
-      }, 50);
+      };
+      return sync ? effect(project) : throttledEffect(project, 50);
     };
   }
-  function scroll(options) {
+  function scroll(options = {}) {
     return function(data) {
-      this.state.options.scroll = Object.assign({
+      this.state.options.scroll = {
         offset: 0,
         rowHeight: 26,
         rowCount: 20,
         itemsPerRow: 1,
-        size: data.current.length
-      }, options);
-      const scrollOptions = this.state.options.scroll;
-      const scrollbar = scrollOptions.scrollbar || scrollOptions.container?.querySelector("[data-flow-scrollbar]");
-      if (scrollbar) {
-        if (scrollOptions.container) {
-          scrollOptions.container.addEventListener("scroll", (evt) => {
-            scrollOptions.offset = Math.floor(
-              scrollOptions.container.scrollTop / (scrollOptions.rowHeight * scrollOptions.itemsPerRow)
-            );
+        size: data.current.length,
+        ...options
+      };
+      const settings = this.state.options.scroll;
+      const container = raw(settings.container);
+      const scrollbar = raw(settings.scrollbar) || container?.querySelector("[data-flow-scrollbar]");
+      const height = () => Math.max(1, Number(settings.rowHeight) || 1);
+      const width = () => Math.max(1, Math.floor(settings.itemsPerRow) || 1);
+      const measure = () => batch(() => {
+        const pixels = container.clientHeight || container.getBoundingClientRect().height;
+        settings.rowCount = Math.ceil(pixels / height());
+        settings.offset = Math.max(0, Math.floor(container.scrollTop / height()) || 0);
+      });
+      if (container) {
+        const win = container.ownerDocument?.defaultView || globalThis;
+        let frame = null;
+        const update = () => {
+          if (frame !== null) return;
+          if (!win.requestAnimationFrame) return measure();
+          frame = win.requestAnimationFrame(() => {
+            frame = null;
+            measure();
           });
-        }
-        throttledEffect(() => {
-          scrollOptions.size = data.current.length * scrollOptions.rowHeight;
-          scrollbar.style.height = scrollOptions.size + "px";
-        }, 50);
+        };
+        const observer = win.ResizeObserver ? new win.ResizeObserver(update) : null;
+        observer?.observe(container);
+        container.addEventListener("scroll", update, { passive: true });
+        const geometry = effect(measure);
+        const cleanup = () => {
+          if (frame !== null) win.cancelAnimationFrame(frame);
+          container.removeEventListener("scroll", update);
+          observer?.disconnect();
+          destroy(geometry);
+        };
+        const key = raw(this);
+        if (!cleanups.has(key)) cleanups.set(key, []);
+        cleanups.get(key).push(cleanup);
       }
-      return throttledEffect(() => {
-        if (scrollOptions.container) {
-          scrollOptions.rowCount = Math.ceil(
-            scrollOptions.container.getBoundingClientRect().height / scrollOptions.rowHeight
-          );
+      return effect(() => {
+        const items = data.current;
+        const perRow = width();
+        const rows = Math.ceil(items.length / perRow);
+        if (scrollbar) {
+          const size = rows * height();
+          settings.size = size;
+          scrollbar.style.height = size + "px";
         }
-        scrollOptions.data = data.current;
-        let start = Math.min(scrollOptions.offset, data.current.length - 1);
-        let end = start + scrollOptions.rowCount;
-        if (end > data.current.length) {
-          end = data.current.length;
-          start = Math.max(0, end - scrollOptions.rowCount);
-        }
-        return data.current.slice(start, end);
-      }, 50);
+        settings.data = items;
+        const count = Math.max(0, Math.floor(settings.rowCount) || 0);
+        const offset = Math.max(0, Math.floor(settings.offset) || 0);
+        const start = Math.min(offset, Math.max(0, rows - count));
+        return items.slice(start * perRow, (start + count) * perRow);
+      });
     };
   }
 
