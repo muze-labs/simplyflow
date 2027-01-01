@@ -22,14 +22,14 @@ describe('action API', () => {
     expect(api.increment(2)).toBe(2)
     expect(testApp.data.count).toBe(2)
     expect(api.missing).toBeUndefined()
-    expect(warn).toHaveBeenCalledWith('simplyflow/action: unknown action "missing"')
+    expect(warn).toHaveBeenCalledWith('🌊 simplyflow/action: unknown action "missing"\nhttps://simplyflow.docs.muze.nl/details/action/unknown-action/')
   })
 
   it('routes synchronous and asynchronous action errors to onError', async () => {
     const errors = []
     const testApp = {
       onError(error, action) {
-        errors.push({ error, action })
+        errors.push({ error, action, receiver: this })
         return 'handled'
       }
     }
@@ -49,6 +49,8 @@ describe('action API', () => {
     await expect(api.throwsLater()).resolves.toBe('handled')
     expect(errors.map(entry => entry.error.message)).toEqual(['sync failure', 'async failure'])
     expect(errors[0].action.name).toBe('bound throwsNow')
+    expect(errors[0].receiver).toBe(testApp)
+    expect(errors[1].receiver).toBe(testApp)
   })
 
   it('warns once for unknown actions and suggests close action names', () => {
@@ -64,7 +66,7 @@ describe('action API', () => {
     expect(api.svae).toBeUndefined()
 
     expect(warn).toHaveBeenCalledTimes(1)
-    expect(warn).toHaveBeenCalledWith('simplyflow/action: unknown action "svae". Did you mean "save"?')
+    expect(warn).toHaveBeenCalledWith('🌊 simplyflow/action: unknown action "svae". Did you mean "save"?\nhttps://simplyflow.docs.muze.nl/details/action/unknown-action/')
   })
 
   it('warns once for unknown action names without a useful suggestion', () => {
@@ -80,7 +82,7 @@ describe('action API', () => {
     expect(api.loadRemoteContacts).toBeUndefined()
 
     expect(warn).toHaveBeenCalledTimes(1)
-    expect(warn).toHaveBeenCalledWith('simplyflow/action: unknown action "loadRemoteContacts"')
+    expect(warn).toHaveBeenCalledWith('🌊 simplyflow/action: unknown action "loadRemoteContacts"\nhttps://simplyflow.docs.muze.nl/details/action/unknown-action/')
   })
 
 

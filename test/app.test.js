@@ -1201,7 +1201,7 @@ describe('app integration details', () => {
 
     expect(testApp.commmands).toEqual({ save: expect.any(Function) })
     expect(Object.hasOwn(testApp.commands, 'save')).toBe(false)
-    expect(warn).toHaveBeenCalledWith('simplyflow/app: unknown option "commmands". Did you mean "commands"? The option was still added to the app as "app.commmands".')
+    expect(warn).toHaveBeenCalledWith('🌊 simplyflow/app: unknown option "commmands". Did you mean "commands"? The option was still added to the app as "app.commmands".\nhttps://simplyflow.docs.muze.nl/details/app/unknown-option/')
     testApp.destroy()
     warn.mockRestore()
   })
@@ -1486,4 +1486,22 @@ describe('app integration details', () => {
     expect(hits).toEqual([])
   })
 
+})
+
+it('suggests built-in and app transformer names without changing the markup', () => {
+  const warn = jest.spyOn(console, 'warn').mockImplementation(() => {})
+  document.body.innerHTML = '<span data-simply-field="name" data-simply-transform="escpe_html titelCase"></span>'
+  const el = document.querySelector('span')
+  const view = app({ data: { name: 'Jane' }, transformers: { titleCase() {} } })
+  try {
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('Did you mean "escape_html"?'), { cause: el })
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('Did you mean "titleCase"?'), { cause: el })
+    expect(el.textContent).toBe('Jane')
+  } finally {
+    view.destroy()
+    warn.mockRestore()
+    el.remove()
+  }
 })

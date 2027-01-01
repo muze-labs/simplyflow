@@ -1,4 +1,4 @@
-import { closest } from './suggest.mjs'
+import { unknown } from './diagnostics.mjs'
 
 const warnedUnknownActions = new WeakMap()
 
@@ -12,12 +12,12 @@ export function actions(options)
 					const result = target(...argumentsList)
 					if (result instanceof Promise) {
 						return result.catch(err => {
-							return options.app.onError.call(this, err, target)
-						})							
+							return options.app.onError(err, target)
+						})
 					}
 					return result
 				} catch(err) {
-					return options.app.onError.call(this, err, target)
+					return options.app.onError(err, target)
 				}
 			}
 		}
@@ -58,7 +58,5 @@ function warnUnknownAction(actions, property)
 	}
 	warned.add(property)
 
-	const suggestion = closest(property, Object.keys(actions))
-	const suffix = suggestion ? `. Did you mean "${suggestion}"?` : ''
-	console.warn(`simplyflow/action: unknown action "${property}"${suffix}`)
+	console.warn(unknown('action', property, Object.keys(actions)))
 }

@@ -71,7 +71,7 @@ describe('behaviors API', () => {
       }
     })
 
-    expect(warn).toHaveBeenCalledWith('simplyflow/behavior: behavior may only return a cleanup function', { cause: 'not a function' })
+    expect(warn).toHaveBeenCalledWith('🌊 simplyflow/behavior: behavior may only return a cleanup function', { cause: 'not a function' })
     instance.destroy()
   })
 
@@ -94,7 +94,7 @@ describe('behaviors API', () => {
     await wait()
 
     expect(warn).toHaveBeenCalledTimes(1)
-    expect(warn.mock.calls[0][0]).toBe('simplyflow/behavior: unknown behavior "toooltip". Did you mean "tooltip"?')
+    expect(warn.mock.calls[0][0]).toBe('🌊 simplyflow/behavior: unknown behavior "toooltip". Did you mean "tooltip"?\nhttps://simplyflow.docs.muze.nl/details/behavior/unknown-behavior/')
     expect(warn.mock.calls[0][1].cause).toBe(container.querySelector('[data-simply-behavior]'))
     instance.destroy()
   })

@@ -1,4 +1,4 @@
-import { closest } from './suggest.mjs'
+import { unknown } from './diagnostics.mjs'
 
 const BEHAVIOR_SELECTOR = '[data-simply-behavior]'
 
@@ -42,7 +42,7 @@ class SimplyBehaviors
         if (typeof cleanup === 'function') {
             this.cleanups.set(node, cleanup)
         } else if (typeof cleanup !== 'undefined') {
-            console.warn('simplyflow/behavior: behavior may only return a cleanup function', { cause: cleanup })
+            console.warn('🌊 simplyflow/behavior: behavior may only return a cleanup function', { cause: cleanup })
         }
     }
 
@@ -88,9 +88,7 @@ class SimplyBehaviors
         }
         this.unknown.add(name)
 
-        const suggestion = closest(name, Object.keys(this.behaviors))
-        const suffix = suggestion ? `. Did you mean "${suggestion}"?` : ''
-        console.warn(`simplyflow/behavior: unknown behavior "${name}"${suffix}`, { cause: node })
+        console.warn(unknown('behavior', name, Object.keys(this.behaviors)), { cause: node })
     }
 
     destroy()

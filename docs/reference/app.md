@@ -55,6 +55,8 @@ const contacts = app({
 | `data` | `object` | Application data. It is converted to a reactive signal and exposed as `app.data`. |
 | `attribute` | `string` | Binding attribute prefix, as in `simply.bind`. Defaults to `data-simply`. Command and behavior attributes retain their own prefixes. |
 | `commands` | `object` | Command functions called from `data-simply-command`. See [Commands](command.md). |
+| `events` | `object` | Named subscriptions to native events and other sources. See [Events](events.md). |
+| `autoStartEvents` | `boolean` | Set to `false` to activate subscriptions manually. |
 | `actions` | `object` | Named application behavior. See [Actions](action.md). |
 | `routes` | `object` | URL routes. See [Routes](route.md). |
 | `shortcuts` | `object` | Keyboard shortcuts. See [Shortcuts](shortcut.md). |
@@ -93,6 +95,8 @@ The returned app object contains:
 | --- | --- |
 | `app.data` | Reactive application data. Change this in actions to update the page. |
 | `app.container` | The app container element. |
+| `app.events` | The current event declarations. |
+| `app.eventBindings` | Subscription controller with `start()`, `stop()`, `destroy()` and `destroyed`. |
 | `app.actions` | Named actions called with the app as their receiver. |
 | `app.commands` | Command controller for the app container. |
 | `app.routes` | Route controller. |
@@ -248,8 +252,8 @@ const contacts = simply.app({
 contacts.destroy()
 ```
 
-The top-level hook runs once with the app as `this`, before SimplyFlow
-disposes its controllers. Controller cleanup continues if the hook throws.
+Event subscriptions stop first. The top-level hook then runs once with the app
+as `this`, before SimplyFlow disposes the remaining controllers. Controller cleanup continues if the hook throws.
 Destroy reports a single failure directly or groups multiple failures in an
 `AggregateError`.
 

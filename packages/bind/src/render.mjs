@@ -1,3 +1,4 @@
+import { diagnostic } from './diagnostic.mjs'
 /*
  * Default renderers for data binding
  * Will be used unless overriden in the SimplyBind options parameter
@@ -48,7 +49,7 @@ export function list(context)
     // make sure this effect is triggered if the length of the array changes
     const length = context.value.length
     if (!context.templates?.length) {
-        console.error('No templates found in', context.element)
+        console.error('🌊 simplyflow/bind: No templates found in', context.element)
     } else {
         arrayByTemplates.call(this, context)
     }
@@ -62,9 +63,9 @@ export function list(context)
 export function map(context)
 {
     if (typeof context.value != 'object' || !context.value) {
-        console.error('Value is not an object.', context.element, context.path, context.value)
+        console.error('🌊 simplyflow/bind: Value is not an object.', context.element, context.path, context.value)
     } else if (!context.templates?.length) {
-        console.error('No templates found in', context.element)
+        console.error('🌊 simplyflow/bind: No templates found in', context.element)
     } else {
         objectByTemplates.call(this, context)
     }
@@ -101,7 +102,7 @@ export function setValueByPath(root, path, value, options={})
                 // ignore so that data-flow-list="nonarray" will work
             } else if (part==':key') {
                 // FIXME: should change the key, not the value... not supported yet?
-                throw new Error('setting key not yet supported')
+                throw new Error('🌊 simplyflow/bind: setting key not yet supported')
                 curr = prevPart
             } else if (part==':value') {
                 // do nothing
@@ -151,15 +152,19 @@ export function setValueByPath(root, path, value, options={})
 
 const stableRowKeys = new WeakMap()
 
-function listKeys(values, path)
+function listKeys(values, path, host)
 {
     const seen = new Set()
-    return Array.from(values, value => {
+    return Array.from(values, (value, index) => {
         const key = getValueByPath(value, path)
-        if ((typeof key !== 'string' && !Number.isFinite(key)) || seen.has(key)) {
-            throw new Error(
-                `simplyflow/bind: list key "${path}" must give each row a unique string or finite number`
-            )
+        const duplicate = seen.has(key)
+        if (duplicate || (typeof key !== 'string' && !Number.isFinite(key))) {
+            const problem = duplicate
+                ? 'duplicates an earlier key'
+                : 'must be a string or finite number'
+            throw new Error(diagnostic(
+                `list key "${path}" at row ${index + 1} ${problem}.`, 'list-key'
+            ), { cause: host })
         }
         seen.add(key)
         return key
@@ -186,7 +191,7 @@ export function arrayByTemplates(context)
 
     const host = context.element
     const keyPath = host.getAttribute(attribute + '-list-key')
-    const keys = keyPath ? listKeys(context.value, keyPath) : null
+    const keys = keyPath ? listKeys(context.value, keyPath, host) : null
     const rowsByKey = keys ? new Map(items.map(item => [stableRowKeys.get(item), item])) : null
     const focused = keys ? host.getRootNode().activeElement : null
     const preserveFocus = focused && host.contains(focused)

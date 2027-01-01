@@ -20,7 +20,7 @@ const nativeEffects = {
 function encodeMetadata(meta) {
     const bytes = new TextEncoder().encode(JSON.stringify(meta))
     if (bytes.length > maxMetadataBytes) {
-        throw new RangeError('Drag metadata exceeds 512 UTF-8 bytes')
+        throw new RangeError('🌊 simplyflow/dragdrop: Drag metadata exceeds 512 UTF-8 bytes')
     }
     return metadataPrefix + Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
 }
@@ -73,7 +73,7 @@ export function dragdrop({ app, container = app.container, drags = {}, drops = {
             if (type === 'text') type = 'text/plain'
             if (type === 'url') type = 'text/uri-list'
             if (type.startsWith(metadataPrefix) || typeof payload !== 'string') {
-                throw new TypeError('Drag data must map non-reserved formats to strings')
+                throw new TypeError('🌊 simplyflow/dragdrop: Drag data must map non-reserved formats to strings')
             }
             return [type, payload]
         }))

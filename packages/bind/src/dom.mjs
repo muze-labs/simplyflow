@@ -177,7 +177,7 @@ export function trackDomList(element)
         return getSignal(element)
     }
     if (!this.getBindingPath(element)) {
-        throw new Error('Could not find binding path for element', { cause: element })
+        throw new Error('🌊 simplyflow/bind: Could not find binding path for element', { cause: element })
     }
     const s = signal(element, {
         childList: true
@@ -229,7 +229,7 @@ export function trackDomField(element, props, valueIsString, stringProperty = 'i
         return
     }
     if (!this.getBindingPath(element)) {
-        throw new Error('Could not find binding path for element', { cause: element })
+        throw new Error('🌊 simplyflow/bind: Could not find binding path for element', { cause: element })
     }
     const s = signal(element)
     batch(() => { // avoids cyclical dependencies - check why

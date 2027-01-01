@@ -1,3 +1,5 @@
+import { installEvents } from './event.mjs'
+import { closest, diagnostic } from './diagnostics.mjs'
 import { bind } from '@muze-labs/simplyflow-bind'
 import { signal } from '@muze-labs/simplyflow-state'
 import { routes } from './route.mjs'
@@ -8,8 +10,8 @@ import { dragdrop } from './dragdrop.mjs'
 import { behaviors } from './behavior.mjs'
 import { includes } from './include.mjs'
 import { composeApp } from './composition.mjs'
+export { installEvents }
 export { mergeable } from './composition.mjs'
-import { closest } from './suggest.mjs'
 
 const APP_OPTIONS = [
     'container',
@@ -29,12 +31,14 @@ const APP_OPTIONS = [
     'shortcuts',
     'routes',
     'actions',
+    'events',
+    'autoStartEvents',
     'transformers'
 ]
 
 const runtimeProperties = new Set([
     'commands', 'actions', 'shortcuts', 'routes', 'behaviors',
-    'binding', 'dragdrop', 'includes', 'accesskeys', 'destroy'
+    'binding', 'dragdrop', 'includes', 'accesskeys', 'destroy', 'eventBindings'
 ])
 
 class SimplyApp
@@ -66,7 +70,7 @@ class SimplyApp
         this.routes = routes({ app, routes: options.routes })
         this.behaviors = behaviors({ app, container, behaviors: options.behaviors })
         this.binding = bind({
-            root: this.data, container, attribute: options.attribute || 'data-simply', app
+            root: this.data, container, closest, attribute: options.attribute || 'data-simply', app
         })
         this.dragdrop = dragdrop({ app, drags: options.drags, drops: options.drops })
         this.includes = includes({ container })
@@ -79,6 +83,7 @@ class SimplyApp
             if (this.destroyed) return
             this.destroyed = true
             const dispose = [
+                () => eventBindings.destroy(),
                 () => {
                     const destroy = options.destroy
                     if (typeof destroy === 'function') {
@@ -109,9 +114,10 @@ class SimplyApp
             this.accesskeys = undefined
             if (errors.length === 1) throw errors[0]
             if (errors.length > 1) {
-                throw new AggregateError(errors, 'simplyflow/app: multiple cleanups failed')
+                throw new AggregateError(errors, '🌊 simplyflow/app: multiple cleanups failed')
             }
         }
+        const eventBindings = installEvents(this)
     }
 
     get app()
@@ -142,7 +148,11 @@ function warnLikelyOptionTypo(key)
 {
     const suggestion = closest(key, APP_OPTIONS)
     if (suggestion) {
-        console.warn(`simplyflow/app: unknown option "${key}". Did you mean "${suggestion}"? The option was still added to the app as "app.${key}".`)
+        console.warn(diagnostic('app',
+            `unknown option "${key}". Did you mean "${suggestion}"? ` +
+            `The option was still added to the app as "app.${key}".`,
+            'unknown-option'
+        ))
     }
 }
 
@@ -178,23 +188,41 @@ function handleAppError(app, error, context)
     throw error
 }
 
+function activate(app)
+{
+    if (app.destroyed) return
+    if (app.autoStartEvents !== false) {
+        try {
+            app.eventBindings.start()
+        } catch (error) {
+            // A failed constructor must not leave the other controllers running.
+            try {
+                app.destroy()
+            } catch (cleanup) {
+                throw new AggregateError([error, cleanup], '🌊 simplyflow/app: activation and cleanup failed')
+            }
+            throw error
+        }
+    }
+    initRoutes(app)
+}
+
 export function app(options={})
 {
     const app = new SimplyApp(options)
-    if (!app.start) {
-        initRoutes(app)
-        return app
-    }
-
-    try {
-        const result = app.start.call(app)
-        if (result instanceof Promise) {
-            result.then(() => initRoutes(app)).catch(error => handleAppError(app, error, app.start))
-        } else {
-            initRoutes(app)
+    if (app.start) {
+        let result
+        try {
+            result = app.start.call(app)
+        } catch (error) {
+            handleAppError(app, error, app.start)
+            return app
         }
-    } catch (error) {
-        handleAppError(app, error, app.start)
+        if (result instanceof Promise) {
+            result.then(() => activate(app)).catch(error => handleAppError(app, error, app.start))
+            return app
+        }
     }
+    activate(app)
     return app
 }

@@ -17,6 +17,7 @@ Those split packages are pure ESM and marked side-effect-free. The main `@muze-l
 
 - [App](app.md) — `app()` and the application options: `data`, `commands`, `actions`, `routes`, `shortcuts`, `behaviors`, `templates`, `styles`, `start`, and `onError`.
 - [Commands](command.md) — DOM events to command functions, form values, dynamic command values, and manual command calls.
+- [Events](events.md) — subscribe to browser events and other sources from components.
 - [Actions](action.md) — application actions, `this` binding, error handling, and unknown-action warnings.
 - [Routes](route.md) — URL routes, route parameters, query parameters, link handling, and lower-level route instances.
 - [Shortcuts](shortcut.md) — keyboard shortcuts and access keys.
@@ -43,5 +44,4 @@ Those split packages are pure ESM and marked side-effect-free. The main `@muze-l
 ## Experimental and support modules
 
 - [SimplyEdit](edit.md) — experimental editor application package built on top of SimplyFlow.
-- [Suggest](suggest.md) — typo-suggestion helpers used by developer warnings.
 - [Symbols](symbols.md) — shared internal symbols used by advanced extensions.
