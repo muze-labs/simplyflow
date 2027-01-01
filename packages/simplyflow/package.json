@@ -22,7 +22,6 @@
     "./shortcuts": "./src/shortcut.mjs",
     "./highlight": "./src/highlight.mjs",
     "./render": "./src/render.mjs",
-    "./suggest": "./src/suggest.mjs",
     "./symbols": "./src/symbols.mjs",
     "./dist/simply.flow.js": "./dist/simply.flow.js",
     "./dist/simply.flow.min.js": "./dist/simply.flow.min.js",

@@ -1,4 +1,4 @@
-import { unknown } from './diagnostic.mjs'
+import { unknown } from './diagnostics.mjs'
 import path from './path.mjs'
 
 const commandState = new WeakMap()

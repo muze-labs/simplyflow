@@ -1,6 +1,6 @@
 # @muze-labs/simplyflow-app
 
-Application layer helpers extracted from SimplyFlow: app setup, commands, actions, events, routes, behaviors, includes, shortcuts, path, suggest, and highlight helpers.
+Application layer helpers extracted from SimplyFlow: app setup, commands, actions, events, routes, behaviors, includes, shortcuts, path and highlight helpers.
 
 ```javascript
 import { app } from '@muze-labs/simplyflow-app'

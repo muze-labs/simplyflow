@@ -1,3 +1,15 @@
+export function diagnostic(module, message, topic)
+{
+    return `🌊 simplyflow/${module}: ${message}\nhttps://simplyflow.docs.muze.nl/details/${module}/${topic}/`
+}
+
+export function unknown(module, name, candidates)
+{
+    const suggestion = closest(name, candidates)
+    const hint = suggestion ? `. Did you mean "${suggestion}"?` : ''
+    return diagnostic(module, `unknown ${module} "${name}"${hint}`, 'unknown-' + module)
+}
+
 /**
  * Return the closest valid option name to a possibly misspelled name.
  *
@@ -41,7 +53,7 @@ export function closest(name, options, { maxDistance = 2, minLength = 4 } = {})
  * @param {number} [maxDistance=2] Maximum useful distance for the caller.
  * @returns {number} The Levenshtein edit distance, or maxDistance + 1 when the strings are too far apart.
  */
-export function editDistance(a, b, maxDistance = 2)
+function editDistance(a, b, maxDistance = 2)
 {
     const tooFar = maxDistance + 1
     if (Math.abs(a.length - b.length) > maxDistance) {

@@ -1,5 +1,5 @@
 import { installEvents } from './event.mjs'
-import { diagnostic } from './diagnostic.mjs'
+import { closest, diagnostic } from './diagnostics.mjs'
 import { bind } from '@muze-labs/simplyflow-bind'
 import { signal } from '@muze-labs/simplyflow-state'
 import { routes } from './route.mjs'
@@ -12,7 +12,6 @@ import { includes } from './include.mjs'
 import { composeApp } from './composition.mjs'
 export { installEvents }
 export { mergeable } from './composition.mjs'
-import { closest } from './suggest.mjs'
 
 const APP_OPTIONS = [
     'container',

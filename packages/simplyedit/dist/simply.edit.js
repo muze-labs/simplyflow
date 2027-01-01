@@ -1,4 +1,13 @@
-// ../app/src/suggest.mjs
+// ../app/src/diagnostics.mjs
+function diagnostic(module, message, topic) {
+  return `\u{1F30A} simplyflow/${module}: ${message}
+https://simplyflow.docs.muze.nl/details/${module}/${topic}/`;
+}
+function unknown(module, name, candidates) {
+  const suggestion = closest(name, candidates);
+  const hint = suggestion ? `. Did you mean "${suggestion}"?` : "";
+  return diagnostic(module, `unknown ${module} "${name}"${hint}`, "unknown-" + module);
+}
 function closest(name, options, { maxDistance = 2, minLength = 4 } = {}) {
   if (name.length < minLength) {
     return;
@@ -34,17 +43,6 @@ function editDistance(a, b, maxDistance = 2) {
     previous.splice(0, previous.length, ...current);
   }
   return previous[b.length];
-}
-
-// ../app/src/diagnostic.mjs
-function diagnostic(module, message, topic) {
-  return `\u{1F30A} simplyflow/${module}: ${message}
-https://simplyflow.docs.muze.nl/details/${module}/${topic}/`;
-}
-function unknown(module, name, candidates) {
-  const suggestion = closest(name, candidates);
-  const hint = suggestion ? `. Did you mean "${suggestion}"?` : "";
-  return diagnostic(module, `unknown ${module} "${name}"${hint}`, "unknown-" + module);
 }
 
 // ../app/src/event.mjs

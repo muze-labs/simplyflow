@@ -1,4 +1,4 @@
-import { unknown } from './diagnostic.mjs'
+import { unknown } from './diagnostics.mjs'
 
 const BEHAVIOR_SELECTOR = '[data-simply-behavior]'
 

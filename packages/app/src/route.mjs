@@ -1,5 +1,4 @@
-import { diagnostic } from './diagnostic.mjs'
-import { closest } from './suggest.mjs'
+import { closest, diagnostic } from './diagnostics.mjs'
 export function routes(options)
 {
     return new SimplyRoute(options)

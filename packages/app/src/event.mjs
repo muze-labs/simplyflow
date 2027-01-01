@@ -1,5 +1,4 @@
-import { closest } from './suggest.mjs'
-import { diagnostic } from './diagnostic.mjs'
+import { closest, diagnostic } from './diagnostics.mjs'
 
 const installations = new WeakMap()
 
