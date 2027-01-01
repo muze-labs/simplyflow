@@ -63,7 +63,7 @@ app({
 })
 ```
 
-`context` is the action function that failed.
+`context` is the action function that failed. Inside `onError`, `this` is the app. The handler’s return value becomes the action result, including for a handled promise rejection.
 
 Without `onError`, action errors throw normally.
 

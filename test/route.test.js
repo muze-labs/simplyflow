@@ -235,7 +235,7 @@ describe('route API', () => {
       { id: '43' }
     ])
     expect(warn).toHaveBeenCalledTimes(1)
-    expect(warn).toHaveBeenCalledWith('simplyflow/route: query parameter "id" was ignored because route "/contacts/:id" already provides a route parameter with that name.')
+    expect(warn).toHaveBeenCalledWith('🌊 simplyflow/route: query parameter "id" was ignored because route "/contacts/:id" already provides a route parameter with that name.')
     warn.mockRestore()
   })
 
@@ -251,7 +251,7 @@ describe('route API', () => {
       }
     })
 
-    expect(() => router.match('/contacts/42')).toThrow('simplyflow/route: route "/contacts/:id" uses unknown action "showConact". Did you mean "showContact"?')
+    expect(() => router.match('/contacts/42')).toThrow('simplyflow/route: route "/contacts/:id" uses unknown action "showConact". Did you mean "showContact"?\nhttps://simplyflow.docs.muze.nl/details/route/unknown-action/')
   })
 
   it('throws for unknown listener actions', () => {
@@ -260,4 +260,3 @@ describe('route API', () => {
     expect(() => router.removeListener('unknown', '/', () => {})).toThrow('simplyflow/route: unknown listener type "unknown"')
   })
 })
-

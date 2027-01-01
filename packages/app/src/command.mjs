@@ -1,4 +1,4 @@
-import { closest } from './suggest.mjs'
+import { unknown } from './diagnostic.mjs'
 import path from './path.mjs'
 
 const commandState = new WeakMap()
@@ -204,12 +204,11 @@ function warnUnknownCommand(commands, command, source)
     }
     warned.add(command)
 
-    const suggestion = closest(command, commandNames(commands))
-    const suffix = suggestion ? `. Did you mean "${suggestion}"?` : ''
+    const message = unknown('command', command, commandNames(commands))
     if (source) {
-        console.warn(`simplyflow/command: unknown command "${command}"${suffix}`, { cause: source })
+        console.warn(message, { cause: source })
     } else {
-        console.warn(`simplyflow/command: unknown command "${command}"${suffix}`)
+        console.warn(message)
     }
 }
 

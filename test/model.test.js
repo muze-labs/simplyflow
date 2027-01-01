@@ -54,7 +54,7 @@ describe('model API contract coverage', () => {
 
     expect(m.state.data).toEqual({ id: 1 })
     expect(m.state.options).toEqual({})
-    expect(warn).toHaveBeenCalledWith('SimplyFlowModel: options.data is not iterable')
+    expect(warn).toHaveBeenCalledWith('🌊 simplyflow/model: options.data is not iterable')
   })
 
   it('keeps provided options and rejects invalid addEffect calls', () => {

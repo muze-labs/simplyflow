@@ -1,3 +1,4 @@
+import { diagnostic } from './diagnostic.mjs'
 import { closest } from './suggest.mjs'
 export function routes(options)
 {
@@ -195,7 +196,7 @@ export class SimplyRoute
     addListener(action, route, callback)
     {
         if (['goto','match','call','finish'].indexOf(action)==-1) {
-            throw new TypeError(`simplyflow/route: unknown listener type "${action}"`)
+            throw new TypeError(`🌊 simplyflow/route: unknown listener type "${action}"`)
         }
         if (!this.listeners[action][route]) {
             this.listeners[action][route] = []
@@ -206,7 +207,7 @@ export class SimplyRoute
     removeListener(action, route, callback)
     {
         if (['goto','match','call','finish'].indexOf(action)==-1) {
-            throw new TypeError(`simplyflow/route: unknown listener type "${action}"`)
+            throw new TypeError(`🌊 simplyflow/route: unknown listener type "${action}"`)
         }
         if (!this.listeners[action][route]) {
             return
@@ -231,14 +232,17 @@ function callRouteAction(app, route, params, searchParams)
     }
 
     if (typeof route.action === 'string') {
-        const action = app.actions?.[route.action]
+        // Avoid an additional generic warning from the action proxy.
+        const action = app.actions && Object.hasOwn(app.actions, route.action)
+            ? app.actions[route.action]
+            : undefined
         if (typeof action === 'function') {
             return action.call(app, routeActionParams(route, params, searchParams))
         }
         throw unknownRouteActionError(route, app.actions)
     }
 
-    throw new TypeError(`simplyflow/route: route "${route.path}" must use a function or action name`)
+    throw new TypeError(`🌊 simplyflow/route: route "${route.path}" must use a function or action name`)
 }
 
 const warnedRouteQueryConflicts = new Set()
@@ -278,14 +282,17 @@ function warnRouteQueryConflict(route, key)
         return
     }
     warnedRouteQueryConflicts.add(warningKey)
-    console.warn(`simplyflow/route: query parameter "${key}" was ignored because route "${route.path}" already provides a route parameter with that name.`)
+    console.warn(`🌊 simplyflow/route: query parameter "${key}" was ignored because route "${route.path}" already provides a route parameter with that name.`)
 }
 
 function unknownRouteActionError(route, actions)
 {
     const suggestion = closest(route.action, Object.keys(actions || {}))
     const hint = suggestion ? ` Did you mean "${suggestion}"?` : ''
-    return new TypeError(`simplyflow/route: route "${route.path}" uses unknown action "${route.action}".${hint}`)
+    return new TypeError(diagnostic('route',
+        `route "${route.path}" uses unknown action "${route.action}".${hint}`,
+        'unknown-action'
+    ))
 }
 
 function searchParamsForPath(path)
@@ -366,7 +373,7 @@ function compileRoutePattern(path, exact=false)
 function routeRegexp(route, exact=false, params=[])
 {
     if (route.includes(':*')) {
-        throw new TypeError(`simplyflow/route: route "${route}" uses the old wildcard syntax ":*". Use a named wildcard like ":path*" instead.`)
+        throw new TypeError(`🌊 simplyflow/route: route "${route}" uses the old wildcard syntax ":*". Use a named wildcard like ":path*" instead.`)
     }
     const prefix = route[0] === '#' ? '' : '^'
     const suffix = exact ? '$' : ''
@@ -381,7 +388,7 @@ function routeRegexpSource(route, params)
         if (route[index] === ':') {
             const match = /^:([A-Za-z_][A-Za-z0-9_]*)(\*)?/.exec(route.substring(index))
             if (!match) {
-                throw new TypeError(`simplyflow/route: invalid route parameter in "${route}"`)
+                throw new TypeError(`🌊 simplyflow/route: invalid route parameter in "${route}"`)
             }
             params.push(match[1])
             source += match[2] ? '(.*)' : '([^/]+)'

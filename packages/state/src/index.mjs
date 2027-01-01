@@ -390,14 +390,14 @@ export const signals = new WeakMap()
 function assertSignalTarget(value, name) {
     if (!isObjectLike(value)) {
         throw new TypeError(
-            `simplyflow/state: ${name}() expects an object, array, Map, Set, class instance, function, or DOM node; received ${typeof value}`
+            `🌊 simplyflow/state: ${name}() expects an object, array, Map, Set, class instance, function, or DOM node; received ${typeof value}`
         )
     }
 }
 
 function assertProxyHandler(handler, name) {
     if (!handler || typeof handler !== 'object') {
-        throw new TypeError(`simplyflow/state: ${name}() expects a Proxy handler object`)
+        throw new TypeError(`🌊 simplyflow/state: ${name}() expects a Proxy handler object`)
     }
 }
 
@@ -436,12 +436,12 @@ export function registerSignal(target, proxy) {
     assertSignalTarget(rawTarget, 'registerSignal')
 
     if (!isSignal(proxy)) {
-        throw new TypeError('simplyflow/state: registerSignal() expects a signal proxy')
+        throw new TypeError('🌊 simplyflow/state: registerSignal() expects a signal proxy')
     }
 
     const existing = signals.get(rawTarget)
     if (existing && existing !== proxy) {
-        throw new Error('simplyflow/state: registerSignal() target already has a different signal')
+        throw new Error('🌊 simplyflow/state: registerSignal() target already has a different signal')
     }
 
     signals.set(rawTarget, proxy)
@@ -462,7 +462,7 @@ export function createSignal(target, handler = {}, init) {
     assertSignalTarget(target, 'createSignal')
     assertProxyHandler(handler, 'createSignal')
     if (init !== undefined && typeof init !== 'function') {
-        throw new TypeError('simplyflow/state: createSignal() expects init to be a function')
+        throw new TypeError('🌊 simplyflow/state: createSignal() expects init to be a function')
     }
 
     if (isSignal(target)) {
@@ -490,7 +490,7 @@ export function createSignal(target, handler = {}, init) {
 export function signal(value = {}) {
     if (!isObjectLike(value)) {
         throw new TypeError(
-            `simplyflow/state: signal() expects an object, array, Map, Set, class instance, or function; received ${typeof value}`
+            `🌊 simplyflow/state: signal() expects an object, array, Map, Set, class instance, or function; received ${typeof value}`
         )
     }
     return createSignal(value, signalHandler)
@@ -519,7 +519,7 @@ export function trace(target, prop) {
     }
 
     if (!isSignal(target)) {
-        throw new TypeError('simplyflow/state: trace() expects either a function or a signal')
+        throw new TypeError('🌊 simplyflow/state: trace() expects either a function or a signal')
     }
 
     return getListeners(target, prop).map(listener => ({
@@ -539,16 +539,16 @@ export function trace(target, prop) {
  */
 export function addTracer(tracer) {
     if (!tracer || typeof tracer !== 'object') {
-        throw new TypeError('simplyflow/state: addTracer() expects a tracer object')
+        throw new TypeError('🌊 simplyflow/state: addTracer() expects a tracer object')
     }
     if (!tracer.get && !tracer.set) {
-        throw new Error('simplyflow/state: addTracer: missing "get" or "set" property in tracer')
+        throw new Error('🌊 simplyflow/state: addTracer: missing "get" or "set" property in tracer')
     }
     if (tracer.get && typeof tracer.get !== 'function') {
-        throw new Error('simplyflow/state: addTracer: "get" is not a function')
+        throw new Error('🌊 simplyflow/state: addTracer: "get" is not a function')
     }
     if (tracer.set && typeof tracer.set !== 'function') {
-        throw new Error('simplyflow/state: addTracer: "set" is not a function')
+        throw new Error('🌊 simplyflow/state: addTracer: "set" is not a function')
     }
     tracers.push(tracer)
 }
@@ -630,10 +630,10 @@ function clearRowSubscriptions(compute) {
  */
 export function notifySet(self, context = new Map()) {
     if (!isSignal(self)) {
-        throw new TypeError('simplyflow/state: notifySet() expects a signal as first argument')
+        throw new TypeError('🌊 simplyflow/state: notifySet() expects a signal as first argument')
     }
     if (!(context instanceof Map)) {
-        throw new TypeError('simplyflow/state: notifySet() expects context to be a Map; use makeContext()')
+        throw new TypeError('🌊 simplyflow/state: notifySet() expects context to be a Map; use makeContext()')
     }
 
     const listeners = new Set()
@@ -796,13 +796,13 @@ const effectMap = new WeakMap()
 
 function assertFunction(fn, name) {
     if (typeof fn !== 'function') {
-        throw new TypeError(`simplyflow/state: ${name}() expects a function`)
+        throw new TypeError(`🌊 simplyflow/state: ${name}() expects a function`)
     }
 }
 
 function assertNotRecursive(fn) {
     if (effectStack.includes(fn)) {
-        throw new Error('Recursive update() call', { cause: fn })
+        throw new Error('🌊 simplyflow/state: Recursive update() call', { cause: fn })
     }
 }
 
@@ -827,7 +827,7 @@ function setEffectResult(connectedSignal, result) {
 
 function runTracked(compute, connectedSignal, fn, effectType, args = [compute, computeStack, signalStack]) {
     if (signalStack.includes(connectedSignal)) {
-        throw new Error('Cyclical dependency in update() call', { cause: fn })
+        throw new Error('🌊 simplyflow/state: Cyclical dependency in update() call', { cause: fn })
     }
 
     clearListeners(compute)
@@ -899,7 +899,7 @@ export function effect(fn) {
  */
 export function destroy(connectedSignal, { flush = false } = {}) {
     if (!isSignal(connectedSignal)) {
-        throw new TypeError('simplyflow/state: destroy() expects an effect signal')
+        throw new TypeError('🌊 simplyflow/state: destroy() expects an effect signal')
     }
 
     const compute = effectMap.get(connectedSignal)
@@ -995,7 +995,7 @@ function scheduleTimeout(run, delay)
 export function throttledEffect(fn, throttleTime, { schedule = scheduleTimeout } = {}) {
     assertFunction(fn, 'throttledEffect')
     if (!Number.isFinite(throttleTime) || throttleTime < 0) {
-        throw new TypeError('simplyflow/state: throttledEffect() expects throttleTime to be a non-negative number')
+        throw new TypeError('🌊 simplyflow/state: throttledEffect() expects throttleTime to be a non-negative number')
     }
     assertNotRecursive(fn)
     effectStack.push(fn)
@@ -1128,7 +1128,7 @@ function detachClockEffect(compute) {
 export function clockEffect(fn, clock) {
     assertFunction(fn, 'clockEffect')
     if (!clock || typeof clock !== 'object' || typeof raw(clock).time !== 'number') {
-        throw new TypeError('simplyflow/state: clockEffect() expects a clock object with a numeric .time property')
+        throw new TypeError('🌊 simplyflow/state: clockEffect() expects a clock object with a numeric .time property')
     }
 
     const clockSignal = isSignal(clock) ? clock : signal(raw(clock))
@@ -1196,7 +1196,7 @@ function cloneOptions(options) {
         return { deep: true }
     }
     if (!options || typeof options !== 'object') {
-        throw new TypeError('simplyflow/state: clone() expects options to be a boolean or object')
+        throw new TypeError('🌊 simplyflow/state: clone() expects options to be a boolean or object')
     }
     return { deep: options.deep !== false }
 }
@@ -1228,7 +1228,7 @@ function hasToClone(value) {
 
 function cannotClone(value, path) {
     throw new TypeError(
-        `simplyflow/state: clone() cannot clone ${typeName(value)} at ${path}; add a toClone() method for custom objects`
+        `🌊 simplyflow/state: clone() cannot clone ${typeName(value)} at ${path}; add a toClone() method for custom objects`
     )
 }
 
@@ -1327,7 +1327,7 @@ export function clone(value, options) {
         if (hasToClone(source)) {
             const result = raw(source.toClone())
             if (Object.is(result, source)) {
-                throw new TypeError(`simplyflow/state: clone() toClone() returned the original object at ${path}`)
+                throw new TypeError(`🌊 simplyflow/state: clone() toClone() returned the original object at ${path}`)
             }
             seen.set(source, result)
             return result

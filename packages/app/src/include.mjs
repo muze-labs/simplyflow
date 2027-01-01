@@ -189,7 +189,7 @@ class SimplyIncludes
             try {
                 const response = await fetch(link.href)
                 if (!response.ok) {
-                    console.warn(`simplyflow/include: failed to load "${link.href}" (${response.status})`)
+                    console.warn(`🌊 simplyflow/include: failed to load "${link.href}" (${response.status})`)
                     link.rel = 'simply-include-error'
                     continue
                 }
@@ -200,7 +200,7 @@ class SimplyIncludes
                 this.html(html, link)
                 link.parentNode?.removeChild(link)
             } catch (error) {
-                console.warn(`simplyflow/include: failed to load "${link.href}"`, { cause: error })
+                console.warn(`🌊 simplyflow/include: failed to load "${link.href}"`, { cause: error })
                 link.rel = 'simply-include-error'
             }
         }

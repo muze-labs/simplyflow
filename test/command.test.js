@@ -211,7 +211,7 @@ describe('command API', () => {
     expect(() => button.click()).not.toThrow()
     expect(() => button.click()).not.toThrow()
     expect(warn).toHaveBeenCalledTimes(1)
-    expect(warn).toHaveBeenCalledWith('simplyflow/command: unknown command "loadRemoteContacts"', { cause: button })
+    expect(warn).toHaveBeenCalledWith('🌊 simplyflow/command: unknown command "loadRemoteContacts"\nhttps://simplyflow.docs.muze.nl/details/command/unknown-command/', { cause: button })
   })
 
   it('warns once for unknown commands and suggests close command names', () => {
@@ -229,7 +229,7 @@ describe('command API', () => {
     expect(() => button.click()).not.toThrow()
     expect(() => button.click()).not.toThrow()
     expect(warn).toHaveBeenCalledTimes(1)
-    expect(warn).toHaveBeenCalledWith('simplyflow/command: unknown command "svae". Did you mean "save"?', { cause: button })
+    expect(warn).toHaveBeenCalledWith('🌊 simplyflow/command: unknown command "svae". Did you mean "save"?\nhttps://simplyflow.docs.muze.nl/details/command/unknown-command/', { cause: button })
   })
 })
 

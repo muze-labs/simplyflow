@@ -20,10 +20,10 @@ class SimplyFlowModel {
 	 */
 	constructor(state) {
 		if (!state) {
-			throw new Error('no options set')
+			throw new Error('🌊 simplyflow/model: no options set')
 		}
 		if (state.data==null || typeof state.data[Symbol.iterator] !== 'function') {
-			console.warn('SimplyFlowModel: options.data is not iterable')
+			console.warn('🌊 simplyflow/model: options.data is not iterable')
 		}
 		this.state = signal(state)
 		if (!this.state.options) {
@@ -44,15 +44,15 @@ class SimplyFlowModel {
 	 */
 	addEffect(fn) {
 		if (destroyedModels.has(raw(this))) {
-			throw new Error('simplyflow/model: cannot add an effect to a destroyed model')
+			throw new Error('🌊 simplyflow/model: cannot add an effect to a destroyed model')
 		}
 		if (!fn || typeof fn !=='function') {
-			throw new Error('addEffect requires an effect function as its parameter', { cause: fn })
+			throw new Error('🌊 simplyflow/model: addEffect requires an effect function as its parameter', { cause: fn })
 		}
 		const dataSignal = this.effects[this.effects.length-1]
 		const connectedSignal = fn.call(this, dataSignal)
 		if (!isSignal(connectedSignal)) {
-			throw new Error('addEffect function parameter must return a Signal', { cause: fn })
+			throw new Error('🌊 simplyflow/model: addEffect function parameter must return a Signal', { cause: fn })
 		}
 		this.view = connectedSignal
 		this.effects.push(this.view)
@@ -200,14 +200,14 @@ export function paging(options={}) {
  */
 export function filter(options) {
 	if (!options?.name || typeof options.name!=='string') {
-		throw new Error('filter requires options.name to be a string')
+		throw new Error('🌊 simplyflow/model: filter requires options.name to be a string')
 	}
 	if (!options.matches || typeof options.matches!=='function') {
-		throw new Error('filter requires options.matches to be a function')
+		throw new Error('🌊 simplyflow/model: filter requires options.matches to be a function')
 	}
 	return function(data) {
 		if (this.state.options[options.name]) {
-			throw new Error('a filter with this name already exists on this model')
+			throw new Error('🌊 simplyflow/model: a filter with this name already exists on this model')
 		}
 		this.state.options[options.name] = options.track === 'collection' ? {revision: 0, ...options} : options
 		return throttledEffect(() => {
@@ -243,7 +243,7 @@ export function columns(options={}, {sync = false} = {}) {
 	if (!columnOptions
 		|| typeof columnOptions!=='object'
 		|| Object.keys(columnOptions).length===0) {
-		throw new Error('columns requires options to be an object with at least one property')
+		throw new Error('🌊 simplyflow/model: columns requires options to be an object with at least one property')
 	}
 	return function(data) {
 		this.state.options.columns = columnOptions

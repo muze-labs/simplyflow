@@ -1,3 +1,4 @@
+import { diagnostic } from './diagnostic.mjs'
 import { throttledEffect, destroy } from '@muze-labs/simplyflow-state'
 import { escape_html, fixed_content, attributes } from './transformers.mjs'
 import { commandKeyPaths, setItemKey } from './item-key.mjs'
@@ -66,7 +67,7 @@ class SimplyBind
             twoway: false
         }
         if (!options?.root) {
-            throw new Error('bind needs at least options.root set')
+            throw new Error('🌊 simplyflow/bind: bind needs at least options.root set')
         }
         this.app = options.app
         this.options = Object.assign({}, defaultOptions, options)
@@ -81,7 +82,7 @@ class SimplyBind
         const getBindingAttribute = (el) => {
             const foundAttribute = bindAttributes.find(attr => el.hasAttribute(attr))
             if (!foundAttribute) {
-                console.error('No matching attribute found',el,bindAttributes)
+                console.error('🌊 simplyflow/bind: No matching attribute found',el,bindAttributes)
             }
             return foundAttribute
         }
@@ -131,8 +132,8 @@ class SimplyBind
                     transformers = Array.from(this.options.render.map)
                     break
                 default:
-                    throw new Error('no valid context attribute specified',context)
-                    break
+                    throw new Error('🌊 simplyflow/bind: invalid binding attribute ' + context.attribute,
+                        { cause: context.element })
             }
             transformers.push(...this.getNamedTransformers(context.element)
                 .map(transformer => getTransformerPhase(transformer, 'render'))
@@ -274,7 +275,7 @@ class SimplyBind
         )
         if (content.childElementCount > 1 || hasRootText) {
             throw new Error(
-                'simplyflow/bind: template must be empty or contain a single root element',
+                '🌊 simplyflow/bind: template must be empty or contain a single root element',
                 { cause: template }
             )
         }
@@ -408,7 +409,15 @@ class SimplyBind
                     ? appTransformers[name]
                     : this.options.transformers[name]
                 if (!transformer) {
-                    console.warn('No transformer with name '+name+' configured', {cause: el})
+                    const guess = this.options.closest?.(name, [
+                        ...Object.keys(this.options.transformers),
+                        ...Object.keys(appTransformers || {})
+                    ])
+                    const hint = guess ? ` Did you mean "${guess}"?` : ''
+                    console.warn(diagnostic(
+                        `unknown transformer "${name}".${hint} Skipping this transformer.`,
+                        'unknown-transformer'
+                    ), { cause: el })
                     return null
                 }
                 return transformer
@@ -487,7 +496,10 @@ class SimplyBind
             const container = this.options.container
             const replacement = container.querySelector('template#' + CSS.escape(rel))
             if (!replacement) {
-                throw new Error('Could not find template with id '+rel)
+                throw new Error(diagnostic(
+                    `Could not find template with id ${rel} inside this binding container. Define it here or in app.templates.`,
+                    'missing-template'
+                ), { cause: template })
             }
             template = replacement
         }

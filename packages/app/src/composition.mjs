@@ -4,7 +4,7 @@ function* componentDefinitions(components)
 {
     for (const name of Object.keys(components)) {
         if (name === 'app') {
-            throw new Error('simplyflow/app: component name "app" is reserved for the top-level app definition')
+            throw new Error('🌊 simplyflow/app: component name "app" is reserved for the top-level app definition')
         }
         const definition = components[name]
         if (!definition) {
@@ -31,15 +31,15 @@ function isRecord(value)
 const registryKey = Symbol.for('@muze-labs/simplyflow.mergeableMaps')
 const markedMaps = globalThis[registryKey] ??= new WeakSet()
 const sections = new Set([
-    'actions', 'behaviors', 'commands', 'drags', 'drops', 'routes',
+    'actions', 'behaviors', 'commands', 'drags', 'drops', 'events', 'routes',
     'shortcuts', 'styles', 'templates', 'transformers'
 ])
-const groupedSections = new Set(['drops', 'shortcuts', 'transformers'])
+const groupedSections = new Set(['drops', 'events', 'shortcuts', 'transformers'])
 
 export function mergeable(object)
 {
     if (!isRecord(object)) {
-        throw new TypeError('simplyflow/app: mergeable() expects an object literal or a null-prototype map')
+        throw new TypeError('🌊 simplyflow/app: mergeable() expects an object literal or a null-prototype map')
     }
     mapDescriptors(object)
     markedMaps.add(object)
@@ -66,7 +66,7 @@ function mapDescriptors(source)
     const descriptors = Object.getOwnPropertyDescriptors(source)
     for (const key of Reflect.ownKeys(descriptors)) {
         if (!descriptors[key].configurable) {
-            throw new TypeError(`simplyflow/app: cannot compose non-configurable property "${String(key)}" in an editable map`)
+            throw new TypeError(`🌊 simplyflow/app: cannot compose non-configurable property "${String(key)}" in an editable map`)
         }
     }
     return descriptors

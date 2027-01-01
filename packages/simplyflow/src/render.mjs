@@ -36,7 +36,7 @@ export class SimplyRender extends HTMLElement
         )
         if (content.childElementCount !== 1 || hasRootText) {
             throw new Error(
-                `simplyflow/render: template "${template.id}" must contain a single root element`,
+                `🌊 simplyflow/render: template "${template.id}" must contain a single root element`,
                 { cause: template }
             )
         }

@@ -98,7 +98,7 @@ describe('include API', () => {
     controllers.push(includes({ container }))
     await wait(120)
 
-    expect(warn).toHaveBeenCalledWith('simplyflow/include: failed to load "https://example.com/missing.html" (404)')
+    expect(warn).toHaveBeenCalledWith('🌊 simplyflow/include: failed to load "https://example.com/missing.html" (404)')
     expect(log).not.toHaveBeenCalled()
     expect(link.rel).toBe('simply-include-error')
   })

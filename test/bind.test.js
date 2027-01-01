@@ -647,7 +647,7 @@ describe('bind API contract coverage', () => {
       await wait()
       expect(document.querySelector('div').innerHTML).toBe('Visible')
       expect(warn).toHaveBeenCalledWith(
-        'No transformer with name does_not_exist configured',
+        '🌊 simplyflow/bind: unknown transformer "does_not_exist". Skipping this transformer.\nhttps://simplyflow.docs.muze.nl/details/bind/unknown-transformer/',
         expect.objectContaining({ cause: document.querySelector('div') })
       )
     } finally {
@@ -831,9 +831,9 @@ describe('bind API contract coverage', () => {
 
     try {
       await wait()
-      expect(error).toHaveBeenCalledWith('No templates found in', document.querySelector('ul'))
-      expect(error).toHaveBeenCalledWith('Value is not an object.', document.querySelector('div'), 'missing', null)
-      expect(error).toHaveBeenCalledWith('No templates found in', document.querySelector('section'))
+      expect(error).toHaveBeenCalledWith('🌊 simplyflow/bind: No templates found in', document.querySelector('ul'))
+      expect(error).toHaveBeenCalledWith('🌊 simplyflow/bind: Value is not an object.', document.querySelector('div'), 'missing', null)
+      expect(error).toHaveBeenCalledWith('🌊 simplyflow/bind: No templates found in', document.querySelector('section'))
     } finally {
       databind.destroy()
     }
@@ -1299,5 +1299,36 @@ describe('bind API oversight fixes', () => {
     data.title = 'After destroy'
     await wait()
     expect(heading.innerHTML).toBe('After one update')
+  })
+})
+
+describe('binding diagnostics', () => {
+  it.each([
+    [{ id: 'key' }, 'duplicates an earlier key'],
+    [{}, 'must be a string or finite number']
+  ])('locates the offending list row for %j', (row, reason) => {
+    document.body.innerHTML = `<ul data-flow-list="rows" data-flow-list-key="id">
+      <template><li></li></template></ul>`
+    const root = signal({ rows: [{ id: 'key' }, row] })
+    try {
+      bind({ root })
+      throw new Error('Expected invalid list key')
+    } catch (error) {
+      expect(error.message).toContain(`🌊 simplyflow/bind: list key "id" at row 2 ${reason}.`)
+      expect(error.message).toContain('https://simplyflow.docs.muze.nl/details/bind/list-key/')
+      expect(error.cause).toBe(document.querySelector('ul'))
+    }
+  })
+
+  it('points to the template reference that could not be resolved', () => {
+    document.body.innerHTML = '<div data-flow-field="x"><template rel="missing"></template></div>'
+    const reference = document.querySelector('template')
+    try {
+      bind({ root: signal({ x: true }) })
+      throw new Error('Expected missing template')
+    } catch (error) {
+      expect(error.cause).toBe(reference)
+      expect(error.message).toContain('https://simplyflow.docs.muze.nl/details/bind/missing-template/')
+    }
   })
 })

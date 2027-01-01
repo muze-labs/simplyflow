@@ -1,3 +1,243 @@
+// ../app/src/suggest.mjs
+function closest(name, options, { maxDistance = 2, minLength = 4 } = {}) {
+  if (name.length < minLength) {
+    return;
+  }
+  let result;
+  let resultDistance = Infinity;
+  for (const option of options) {
+    const distance = editDistance(name, option, maxDistance);
+    if (distance < resultDistance) {
+      result = option;
+      resultDistance = distance;
+    }
+  }
+  return resultDistance <= maxDistance ? result : void 0;
+}
+function editDistance(a, b, maxDistance = 2) {
+  const tooFar = maxDistance + 1;
+  if (Math.abs(a.length - b.length) > maxDistance) {
+    return tooFar;
+  }
+  const previous = Array.from({ length: b.length + 1 }, (_, index) => index);
+  const current = new Array(b.length + 1);
+  for (let ai = 1; ai <= a.length; ai++) {
+    current[0] = ai;
+    for (let bi = 1; bi <= b.length; bi++) {
+      const cost = a[ai - 1] === b[bi - 1] ? 0 : 1;
+      current[bi] = Math.min(
+        previous[bi] + 1,
+        current[bi - 1] + 1,
+        previous[bi - 1] + cost
+      );
+    }
+    previous.splice(0, previous.length, ...current);
+  }
+  return previous[b.length];
+}
+
+// ../app/src/diagnostic.mjs
+function diagnostic(module, message, topic) {
+  return `\u{1F30A} simplyflow/${module}: ${message}
+https://simplyflow.docs.muze.nl/details/${module}/${topic}/`;
+}
+function unknown(module, name, candidates) {
+  const suggestion = closest(name, candidates);
+  const hint = suggestion ? `. Did you mean "${suggestion}"?` : "";
+  return diagnostic(module, `unknown ${module} "${name}"${hint}`, "unknown-" + module);
+}
+
+// ../app/src/event.mjs
+var installations = /* @__PURE__ */ new WeakMap();
+function fail(message, topic = "invalid-binding") {
+  throw new TypeError(diagnostic("events", message, topic));
+}
+function throwFailures(errors) {
+  if (errors.length === 1) {
+    throw errors[0];
+  }
+  if (errors.length > 1) {
+    throw new AggregateError(errors, "\u{1F30A} simplyflow/events: multiple failures");
+  }
+}
+function currentAction(app2, name, binding) {
+  if (!Object.hasOwn(app2.actions || {}, name)) {
+    const suggestion = closest(name, Object.keys(app2.actions || {}));
+    const hint = suggestion ? ` Did you mean "${suggestion}"?` : "";
+    fail(`Event "${binding}" refers to unknown action "${name}".${hint}`, "unknown-action");
+  }
+  const definition = Object.getOwnPropertyDescriptor(app2.actions, name);
+  if (typeof definition.value !== "function") {
+    fail(binding + ": Action must be callable: " + name);
+  }
+  return app2.actions[name];
+}
+function validate(binding, descriptor) {
+  if (!descriptor || typeof descriptor !== "object") {
+    fail(binding + ": Expected an event descriptor");
+  }
+  const { action, target, type, subscribe, when } = descriptor;
+  if (typeof action !== "string" || !action) {
+    fail(binding + ": Expected an action name");
+  }
+  if (when !== void 0 && typeof when !== "function") {
+    fail(binding + ": when must be a function");
+  }
+  if (subscribe !== void 0) {
+    if (typeof subscribe !== "function" || target !== void 0 || type !== void 0) {
+      fail(binding + ": Use subscribe or target/type, exclusively");
+    }
+  } else if (target !== "window" && typeof target !== "function" || typeof type !== "string" || !type) {
+    fail(binding + ": Expected target resolver or window, and event type");
+  }
+}
+function installEvents(app2) {
+  if (app2.destroyed) {
+    fail("Cannot install on a destroyed app");
+  }
+  const installed = installations.get(app2);
+  if (installed) {
+    if (installed.destroyed) {
+      fail("Cannot reinstall disposed bindings");
+    }
+    return installed;
+  }
+  if ("eventBindings" in app2 || typeof app2.destroy !== "function") {
+    fail("Expected an app with destroy and no eventBindings property");
+  }
+  let session;
+  let disposed = false;
+  let starting = false;
+  let stopping = false;
+  function release(binding) {
+    const cleanup = binding.cleanup;
+    binding.cleanup = void 0;
+    cleanup?.();
+  }
+  function stop() {
+    const previous = session;
+    session = void 0;
+    if (!previous) {
+      return;
+    }
+    for (const binding of previous) {
+      binding.active = false;
+    }
+    const errors = [];
+    stopping = true;
+    try {
+      for (const binding of previous.slice().reverse()) {
+        try {
+          release(binding);
+        } catch (error) {
+          errors.push(error);
+        }
+      }
+    } finally {
+      stopping = false;
+    }
+    throwFailures(errors);
+  }
+  function start() {
+    if (disposed || app2.destroyed || session || starting || stopping) {
+      return;
+    }
+    const bindings = [];
+    starting = true;
+    session = bindings;
+    try {
+      if (!app2.events || typeof app2.events !== "object" || Array.isArray(app2.events)) {
+        fail("Expected a map of named events");
+      }
+      const entries = Object.entries(app2.events).map(([name, descriptor]) => [
+        name,
+        descriptor && { ...descriptor }
+      ]);
+      for (const [name, descriptor] of entries) {
+        validate(name, descriptor);
+      }
+      for (const [name, descriptor] of entries) {
+        if (session !== bindings || disposed || app2.destroyed) {
+          break;
+        }
+        if (descriptor.when) {
+          const enabled = descriptor.when.call(app2);
+          if (typeof enabled !== "boolean") {
+            fail(name + ": when must return a synchronous boolean");
+          }
+          if (!enabled) {
+            continue;
+          }
+        }
+        if (session !== bindings || disposed || app2.destroyed) {
+          break;
+        }
+        currentAction(app2, descriptor.action, name);
+        const binding = { active: true };
+        bindings.push(binding);
+        const notify = (...args) => {
+          if (binding.active && !disposed && !app2.destroyed) {
+            return currentAction(app2, descriptor.action, name).apply(app2, args);
+          }
+        };
+        if (descriptor.subscribe) {
+          binding.cleanup = descriptor.subscribe.call(app2, notify);
+          if (typeof binding.cleanup !== "function") {
+            binding.cleanup = void 0;
+            fail(name + ": subscribe must return a synchronous cleanup function");
+          }
+        } else {
+          const ownerDocument = app2.container?.ownerDocument || app2.container;
+          const target = descriptor.target === "window" ? ownerDocument?.defaultView : descriptor.target.call(app2);
+          if (typeof target?.addEventListener !== "function" || typeof target?.removeEventListener !== "function") {
+            fail(name + ": target must return an EventTarget synchronously");
+          }
+          if (!binding.active || session !== bindings) {
+            continue;
+          }
+          target.addEventListener(descriptor.type, notify);
+          binding.cleanup = () => target.removeEventListener(descriptor.type, notify);
+        }
+        if (!binding.active || session !== bindings) {
+          release(binding);
+        }
+      }
+    } catch (error) {
+      const errors = [error];
+      if (session === bindings) {
+        try {
+          stop();
+        } catch (cleanupError) {
+          errors.push(cleanupError);
+        }
+      }
+      throwFailures(errors);
+    } finally {
+      starting = false;
+    }
+  }
+  const controller = {
+    start,
+    stop,
+    destroy() {
+      disposed = true;
+      stop();
+    },
+    get destroyed() {
+      return disposed;
+    }
+  };
+  installations.set(app2, controller);
+  app2.eventBindings = controller;
+  return controller;
+}
+
+// ../bind/src/diagnostic.mjs
+function diagnostic2(message, topic) {
+  return `\u{1F30A} simplyflow/bind: ${message}
+https://simplyflow.docs.muze.nl/details/bind/${topic}/`;
+}
+
 // ../state/src/symbols.mjs
 var DEP = {
   ITERATE: Symbol.for("@simplyedit/simplyflow.iterate"),
@@ -276,13 +516,13 @@ var signals = /* @__PURE__ */ new WeakMap();
 function assertSignalTarget(value, name) {
   if (!isObjectLike(value)) {
     throw new TypeError(
-      `simplyflow/state: ${name}() expects an object, array, Map, Set, class instance, function, or DOM node; received ${typeof value}`
+      `\u{1F30A} simplyflow/state: ${name}() expects an object, array, Map, Set, class instance, function, or DOM node; received ${typeof value}`
     );
   }
 }
 function assertProxyHandler(handler, name) {
   if (!handler || typeof handler !== "object") {
-    throw new TypeError(`simplyflow/state: ${name}() expects a Proxy handler object`);
+    throw new TypeError(`\u{1F30A} simplyflow/state: ${name}() expects a Proxy handler object`);
   }
 }
 function signalProxyHandler(handler) {
@@ -306,11 +546,11 @@ function registerSignal(target, proxy) {
   const rawTarget = raw(target);
   assertSignalTarget(rawTarget, "registerSignal");
   if (!isSignal(proxy)) {
-    throw new TypeError("simplyflow/state: registerSignal() expects a signal proxy");
+    throw new TypeError("\u{1F30A} simplyflow/state: registerSignal() expects a signal proxy");
   }
   const existing = signals.get(rawTarget);
   if (existing && existing !== proxy) {
-    throw new Error("simplyflow/state: registerSignal() target already has a different signal");
+    throw new Error("\u{1F30A} simplyflow/state: registerSignal() target already has a different signal");
   }
   signals.set(rawTarget, proxy);
   return proxy;
@@ -319,7 +559,7 @@ function createSignal(target, handler = {}, init) {
   assertSignalTarget(target, "createSignal");
   assertProxyHandler(handler, "createSignal");
   if (init !== void 0 && typeof init !== "function") {
-    throw new TypeError("simplyflow/state: createSignal() expects init to be a function");
+    throw new TypeError("\u{1F30A} simplyflow/state: createSignal() expects init to be a function");
   }
   if (isSignal(target)) {
     return target;
@@ -336,7 +576,7 @@ function createSignal(target, handler = {}, init) {
 function signal(value = {}) {
   if (!isObjectLike(value)) {
     throw new TypeError(
-      `simplyflow/state: signal() expects an object, array, Map, Set, class instance, or function; received ${typeof value}`
+      `\u{1F30A} simplyflow/state: signal() expects an object, array, Map, Set, class instance, or function; received ${typeof value}`
     );
   }
   return createSignal(value, signalHandler);
@@ -363,10 +603,10 @@ function clearRowSubscriptions(compute) {
 }
 function notifySet(self, context = /* @__PURE__ */ new Map()) {
   if (!isSignal(self)) {
-    throw new TypeError("simplyflow/state: notifySet() expects a signal as first argument");
+    throw new TypeError("\u{1F30A} simplyflow/state: notifySet() expects a signal as first argument");
   }
   if (!(context instanceof Map)) {
-    throw new TypeError("simplyflow/state: notifySet() expects context to be a Map; use makeContext()");
+    throw new TypeError("\u{1F30A} simplyflow/state: notifySet() expects context to be a Map; use makeContext()");
   }
   const listeners = /* @__PURE__ */ new Set();
   if (Array.isArray(self) && context.size) {
@@ -483,12 +723,12 @@ var signalStack = [];
 var effectMap = /* @__PURE__ */ new WeakMap();
 function assertFunction(fn, name) {
   if (typeof fn !== "function") {
-    throw new TypeError(`simplyflow/state: ${name}() expects a function`);
+    throw new TypeError(`\u{1F30A} simplyflow/state: ${name}() expects a function`);
   }
 }
 function assertNotRecursive(fn) {
   if (effectStack.includes(fn)) {
-    throw new Error("Recursive update() call", { cause: fn });
+    throw new Error("\u{1F30A} simplyflow/state: Recursive update() call", { cause: fn });
   }
 }
 function effectSignal(fn) {
@@ -510,7 +750,7 @@ function setEffectResult(connectedSignal, result) {
 }
 function runTracked(compute, connectedSignal, fn, effectType, args = [compute, computeStack, signalStack]) {
   if (signalStack.includes(connectedSignal)) {
-    throw new Error("Cyclical dependency in update() call", { cause: fn });
+    throw new Error("\u{1F30A} simplyflow/state: Cyclical dependency in update() call", { cause: fn });
   }
   clearListeners(compute);
   compute.effectFunction = fn;
@@ -544,7 +784,7 @@ function runListeners(listeners, signal3, context) {
 }
 function destroy(connectedSignal, { flush = false } = {}) {
   if (!isSignal(connectedSignal)) {
-    throw new TypeError("simplyflow/state: destroy() expects an effect signal");
+    throw new TypeError("\u{1F30A} simplyflow/state: destroy() expects an effect signal");
   }
   const compute = effectMap.get(connectedSignal);
   if (!compute) {
@@ -604,7 +844,7 @@ function scheduleTimeout(run, delay) {
 function throttledEffect(fn, throttleTime, { schedule = scheduleTimeout } = {}) {
   assertFunction(fn, "throttledEffect");
   if (!Number.isFinite(throttleTime) || throttleTime < 0) {
-    throw new TypeError("simplyflow/state: throttledEffect() expects throttleTime to be a non-negative number");
+    throw new TypeError("\u{1F30A} simplyflow/state: throttledEffect() expects throttleTime to be a non-negative number");
   }
   assertNotRecursive(fn);
   effectStack.push(fn);
@@ -706,7 +946,7 @@ function list(context) {
   }
   const length = context.value.length;
   if (!context.templates?.length) {
-    console.error("No templates found in", context.element);
+    console.error("\u{1F30A} simplyflow/bind: No templates found in", context.element);
   } else {
     arrayByTemplates.call(this, context);
   }
@@ -714,9 +954,9 @@ function list(context) {
 }
 function map(context) {
   if (typeof context.value != "object" || !context.value) {
-    console.error("Value is not an object.", context.element, context.path, context.value);
+    console.error("\u{1F30A} simplyflow/bind: Value is not an object.", context.element, context.path, context.value);
   } else if (!context.templates?.length) {
-    console.error("No templates found in", context.element);
+    console.error("\u{1F30A} simplyflow/bind: No templates found in", context.element);
   } else {
     objectByTemplates.call(this, context);
   }
@@ -741,7 +981,7 @@ function setValueByPath(root, path2, value, options = {}) {
       part = decodeURIComponent(part);
       if (part == "0" && !Array.isArray(curr)) {
       } else if (part == ":key") {
-        throw new Error("setting key not yet supported");
+        throw new Error("\u{1F30A} simplyflow/bind: setting key not yet supported");
         curr = prevPart;
       } else if (part == ":value") {
       } else if (Array.isArray(curr) && !isInt(part) && typeof curr[part] == "undefined") {
@@ -786,14 +1026,17 @@ function setValueByPath(root, path2, value, options = {}) {
   });
 }
 var stableRowKeys = /* @__PURE__ */ new WeakMap();
-function listKeys(values, path2) {
+function listKeys(values, path2, host) {
   const seen = /* @__PURE__ */ new Set();
-  return Array.from(values, (value) => {
+  return Array.from(values, (value, index) => {
     const key = getValueByPath(value, path2);
-    if (typeof key !== "string" && !Number.isFinite(key) || seen.has(key)) {
-      throw new Error(
-        `simplyflow/bind: list key "${path2}" must give each row a unique string or finite number`
-      );
+    const duplicate = seen.has(key);
+    if (duplicate || typeof key !== "string" && !Number.isFinite(key)) {
+      const problem = duplicate ? "duplicates an earlier key" : "must be a string or finite number";
+      throw new Error(diagnostic2(
+        `list key "${path2}" at row ${index + 1} ${problem}.`,
+        "list-key"
+      ), { cause: host });
     }
     seen.add(key);
     return key;
@@ -810,7 +1053,7 @@ function arrayByTemplates(context) {
   let cursor = 0;
   const host = context.element;
   const keyPath = host.getAttribute(attribute + "-list-key");
-  const keys = keyPath ? listKeys(context.value, keyPath) : null;
+  const keys = keyPath ? listKeys(context.value, keyPath, host) : null;
   const rowsByKey = keys ? new Map(items.map((item) => [stableRowKeys.get(item), item])) : null;
   const focused = keys ? host.getRootNode().activeElement : null;
   const preserveFocus = focused && host.contains(focused);
@@ -1376,7 +1619,7 @@ function trackDomList(element2) {
     return getSignal(element2);
   }
   if (!this.getBindingPath(element2)) {
-    throw new Error("Could not find binding path for element", { cause: element2 });
+    throw new Error("\u{1F30A} simplyflow/bind: Could not find binding path for element", { cause: element2 });
   }
   const s = signal2(element2, {
     childList: true
@@ -1423,7 +1666,7 @@ function trackDomField(element2, props, valueIsString, stringProperty = "innerHT
     return;
   }
   if (!this.getBindingPath(element2)) {
-    throw new Error("Could not find binding path for element", { cause: element2 });
+    throw new Error("\u{1F30A} simplyflow/bind: Could not find binding path for element", { cause: element2 });
   }
   const s = signal2(element2);
   batch(() => {
@@ -1620,7 +1863,7 @@ var SimplyBind = class {
       twoway: false
     };
     if (!options?.root) {
-      throw new Error("bind needs at least options.root set");
+      throw new Error("\u{1F30A} simplyflow/bind: bind needs at least options.root set");
     }
     this.app = options.app;
     this.options = Object.assign({}, defaultOptions, options);
@@ -1634,7 +1877,7 @@ var SimplyBind = class {
     const getBindingAttribute = (el) => {
       const foundAttribute = bindAttributes.find((attr) => el.hasAttribute(attr));
       if (!foundAttribute) {
-        console.error("No matching attribute found", el, bindAttributes);
+        console.error("\u{1F30A} simplyflow/bind: No matching attribute found", el, bindAttributes);
       }
       return foundAttribute;
     };
@@ -1672,8 +1915,10 @@ var SimplyBind = class {
           transformers = Array.from(this.options.render.map);
           break;
         default:
-          throw new Error("no valid context attribute specified", context);
-          break;
+          throw new Error(
+            "\u{1F30A} simplyflow/bind: invalid binding attribute " + context.attribute,
+            { cause: context.element }
+          );
       }
       transformers.push(...this.getNamedTransformers(context.element).map((transformer) => getTransformerPhase(transformer, "render")).filter(Boolean));
       runTransformerStack.call(this, transformers, context);
@@ -1787,7 +2032,7 @@ var SimplyBind = class {
     );
     if (content.childElementCount > 1 || hasRootText) {
       throw new Error(
-        "simplyflow/bind: template must be empty or contain a single root element",
+        "\u{1F30A} simplyflow/bind: template must be empty or contain a single root element",
         { cause: template }
       );
     }
@@ -1899,7 +2144,15 @@ var SimplyBind = class {
     return el.getAttribute(transformAttribute).split(" ").filter(Boolean).map((name) => {
       const transformer = appTransformers && Object.hasOwn(appTransformers, name) ? appTransformers[name] : this.options.transformers[name];
       if (!transformer) {
-        console.warn("No transformer with name " + name + " configured", { cause: el });
+        const guess = this.options.closest?.(name, [
+          ...Object.keys(this.options.transformers),
+          ...Object.keys(appTransformers || {})
+        ]);
+        const hint = guess ? ` Did you mean "${guess}"?` : "";
+        console.warn(diagnostic2(
+          `unknown transformer "${name}".${hint} Skipping this transformer.`,
+          "unknown-transformer"
+        ), { cause: el });
         return null;
       }
       return transformer;
@@ -1966,7 +2219,10 @@ var SimplyBind = class {
       const container = this.options.container;
       const replacement = container.querySelector("template#" + CSS.escape(rel));
       if (!replacement) {
-        throw new Error("Could not find template with id " + rel);
+        throw new Error(diagnostic2(
+          `Could not find template with id ${rel} inside this binding container. Define it here or in app.templates.`,
+          "missing-template"
+        ), { cause: template });
       }
       template = replacement;
     }
@@ -2131,44 +2387,6 @@ function getValueByPath(root, path2) {
     part = parts.shift();
   }
   return curr;
-}
-
-// ../app/src/suggest.mjs
-function closest(name, options, { maxDistance = 2, minLength = 4 } = {}) {
-  if (name.length < minLength) {
-    return;
-  }
-  let result;
-  let resultDistance = Infinity;
-  for (const option of options) {
-    const distance = editDistance(name, option, maxDistance);
-    if (distance < resultDistance) {
-      result = option;
-      resultDistance = distance;
-    }
-  }
-  return resultDistance <= maxDistance ? result : void 0;
-}
-function editDistance(a, b, maxDistance = 2) {
-  const tooFar = maxDistance + 1;
-  if (Math.abs(a.length - b.length) > maxDistance) {
-    return tooFar;
-  }
-  const previous = Array.from({ length: b.length + 1 }, (_, index) => index);
-  const current = new Array(b.length + 1);
-  for (let ai = 1; ai <= a.length; ai++) {
-    current[0] = ai;
-    for (let bi = 1; bi <= b.length; bi++) {
-      const cost = a[ai - 1] === b[bi - 1] ? 0 : 1;
-      current[bi] = Math.min(
-        previous[bi] + 1,
-        current[bi - 1] + 1,
-        previous[bi - 1] + cost
-      );
-    }
-    previous.splice(0, previous.length, ...current);
-  }
-  return previous[b.length];
 }
 
 // ../app/src/route.mjs
@@ -2337,7 +2555,7 @@ var SimplyRoute = class {
   }
   addListener(action, route, callback) {
     if (["goto", "match", "call", "finish"].indexOf(action) == -1) {
-      throw new TypeError(`simplyflow/route: unknown listener type "${action}"`);
+      throw new TypeError(`\u{1F30A} simplyflow/route: unknown listener type "${action}"`);
     }
     if (!this.listeners[action][route]) {
       this.listeners[action][route] = [];
@@ -2346,7 +2564,7 @@ var SimplyRoute = class {
   }
   removeListener(action, route, callback) {
     if (["goto", "match", "call", "finish"].indexOf(action) == -1) {
-      throw new TypeError(`simplyflow/route: unknown listener type "${action}"`);
+      throw new TypeError(`\u{1F30A} simplyflow/route: unknown listener type "${action}"`);
     }
     if (!this.listeners[action][route]) {
       return;
@@ -2366,13 +2584,13 @@ function callRouteAction(app2, route, params, searchParams) {
     return route.action.call(app2, params, searchParams);
   }
   if (typeof route.action === "string") {
-    const action = app2.actions?.[route.action];
+    const action = app2.actions && Object.hasOwn(app2.actions, route.action) ? app2.actions[route.action] : void 0;
     if (typeof action === "function") {
       return action.call(app2, routeActionParams(route, params, searchParams));
     }
     throw unknownRouteActionError(route, app2.actions);
   }
-  throw new TypeError(`simplyflow/route: route "${route.path}" must use a function or action name`);
+  throw new TypeError(`\u{1F30A} simplyflow/route: route "${route.path}" must use a function or action name`);
 }
 var warnedRouteQueryConflicts = /* @__PURE__ */ new Set();
 function routeActionParams(route, params, searchParams) {
@@ -2403,12 +2621,16 @@ function warnRouteQueryConflict(route, key) {
     return;
   }
   warnedRouteQueryConflicts.add(warningKey);
-  console.warn(`simplyflow/route: query parameter "${key}" was ignored because route "${route.path}" already provides a route parameter with that name.`);
+  console.warn(`\u{1F30A} simplyflow/route: query parameter "${key}" was ignored because route "${route.path}" already provides a route parameter with that name.`);
 }
 function unknownRouteActionError(route, actions2) {
   const suggestion = closest(route.action, Object.keys(actions2 || {}));
   const hint = suggestion ? ` Did you mean "${suggestion}"?` : "";
-  return new TypeError(`simplyflow/route: route "${route.path}" uses unknown action "${route.action}".${hint}`);
+  return new TypeError(diagnostic(
+    "route",
+    `route "${route.path}" uses unknown action "${route.action}".${hint}`,
+    "unknown-action"
+  ));
 }
 function searchParamsForPath(path2) {
   const index = typeof path2 === "string" ? path2.indexOf("?") : -1;
@@ -2471,7 +2693,7 @@ function compileRoutePattern(path2, exact = false) {
 }
 function routeRegexp(route, exact = false, params = []) {
   if (route.includes(":*")) {
-    throw new TypeError(`simplyflow/route: route "${route}" uses the old wildcard syntax ":*". Use a named wildcard like ":path*" instead.`);
+    throw new TypeError(`\u{1F30A} simplyflow/route: route "${route}" uses the old wildcard syntax ":*". Use a named wildcard like ":path*" instead.`);
   }
   const prefix = route[0] === "#" ? "" : "^";
   const suffix = exact ? "$" : "";
@@ -2484,7 +2706,7 @@ function routeRegexpSource(route, params) {
     if (route[index] === ":") {
       const match = /^:([A-Za-z_][A-Za-z0-9_]*)(\*)?/.exec(route.substring(index));
       if (!match) {
-        throw new TypeError(`simplyflow/route: invalid route parameter in "${route}"`);
+        throw new TypeError(`\u{1F30A} simplyflow/route: invalid route parameter in "${route}"`);
       }
       params.push(match[1]);
       source += match[2] ? "(.*)" : "([^/]+)";
@@ -2538,7 +2760,7 @@ var path = {
   set: function(dataset, pointer, value) {
     const parent = path.get(dataset, path.parent(pointer));
     if (parent == null) {
-      throw new TypeError(`simplyflow/path: cannot set "${pointer}" because its parent path does not exist`);
+      throw new TypeError(`\u{1F30A} simplyflow/path: cannot set "${pointer}" because its parent path does not exist`);
     }
     parent[path.pop(pointer)] = value;
   },
@@ -2748,12 +2970,11 @@ function warnUnknownCommand(commands2, command, source) {
     return;
   }
   warned.add(command);
-  const suggestion = closest(command, commandNames(commands2));
-  const suffix = suggestion ? `. Did you mean "${suggestion}"?` : "";
+  const message = unknown("command", command, commandNames(commands2));
   if (source) {
-    console.warn(`simplyflow/command: unknown command "${command}"${suffix}`, { cause: source });
+    console.warn(message, { cause: source });
   } else {
-    console.warn(`simplyflow/command: unknown command "${command}"${suffix}`);
+    console.warn(message);
   }
 }
 function commandNames(commands2) {
@@ -2772,12 +2993,12 @@ function actions(options) {
           const result = target(...argumentsList);
           if (result instanceof Promise) {
             return result.catch((err) => {
-              return options.app.onError.call(this, err, target);
+              return options.app.onError(err, target);
             });
           }
           return result;
         } catch (err) {
-          return options.app.onError.call(this, err, target);
+          return options.app.onError(err, target);
         }
       }
     };
@@ -2812,9 +3033,7 @@ function warnUnknownAction(actions2, property) {
     return;
   }
   warned.add(property);
-  const suggestion = closest(property, Object.keys(actions2));
-  const suffix = suggestion ? `. Did you mean "${suggestion}"?` : "";
-  console.warn(`simplyflow/action: unknown action "${property}"${suffix}`);
+  console.warn(unknown("action", property, Object.keys(actions2)));
 }
 
 // ../app/src/shortcut.mjs
@@ -2967,7 +3186,7 @@ var nativeEffects = {
 function encodeMetadata(meta2) {
   const bytes = new TextEncoder().encode(JSON.stringify(meta2));
   if (bytes.length > maxMetadataBytes) {
-    throw new RangeError("Drag metadata exceeds 512 UTF-8 bytes");
+    throw new RangeError("\u{1F30A} simplyflow/dragdrop: Drag metadata exceeds 512 UTF-8 bytes");
   }
   return metadataPrefix + Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
@@ -3008,7 +3227,7 @@ function dragdrop({ app: app2, container = app2.container, drags = {}, drops = {
       if (type === "text") type = "text/plain";
       if (type === "url") type = "text/uri-list";
       if (type.startsWith(metadataPrefix) || typeof payload !== "string") {
-        throw new TypeError("Drag data must map non-reserved formats to strings");
+        throw new TypeError("\u{1F30A} simplyflow/dragdrop: Drag data must map non-reserved formats to strings");
       }
       return [type, payload];
     }));
@@ -3226,7 +3445,7 @@ var SimplyBehaviors = class {
     if (typeof cleanup === "function") {
       this.cleanups.set(node, cleanup);
     } else if (typeof cleanup !== "undefined") {
-      console.warn("simplyflow/behavior: behavior may only return a cleanup function", { cause: cleanup });
+      console.warn("\u{1F30A} simplyflow/behavior: behavior may only return a cleanup function", { cause: cleanup });
     }
   }
   stop(node) {
@@ -3264,9 +3483,7 @@ var SimplyBehaviors = class {
       return;
     }
     this.unknown.add(name);
-    const suggestion = closest(name, Object.keys(this.behaviors));
-    const suffix = suggestion ? `. Did you mean "${suggestion}"?` : "";
-    console.warn(`simplyflow/behavior: unknown behavior "${name}"${suffix}`, { cause: node });
+    console.warn(unknown("behavior", name, Object.keys(this.behaviors)), { cause: node });
   }
   destroy() {
     this.observer.disconnect();
@@ -3444,7 +3661,7 @@ var SimplyIncludes = class {
       try {
         const response = await fetch(link.href);
         if (!response.ok) {
-          console.warn(`simplyflow/include: failed to load "${link.href}" (${response.status})`);
+          console.warn(`\u{1F30A} simplyflow/include: failed to load "${link.href}" (${response.status})`);
           link.rel = "simply-include-error";
           continue;
         }
@@ -3455,7 +3672,7 @@ var SimplyIncludes = class {
         this.html(html, link);
         link.parentNode?.removeChild(link);
       } catch (error) {
-        console.warn(`simplyflow/include: failed to load "${link.href}"`, { cause: error });
+        console.warn(`\u{1F30A} simplyflow/include: failed to load "${link.href}"`, { cause: error });
         link.rel = "simply-include-error";
       }
     }
@@ -3475,7 +3692,7 @@ var defaultCacheBuster = null;
 function* componentDefinitions(components) {
   for (const name of Object.keys(components)) {
     if (name === "app") {
-      throw new Error('simplyflow/app: component name "app" is reserved for the top-level app definition');
+      throw new Error('\u{1F30A} simplyflow/app: component name "app" is reserved for the top-level app definition');
     }
     const definition = components[name];
     if (!definition) {
@@ -3502,13 +3719,14 @@ var sections = /* @__PURE__ */ new Set([
   "commands",
   "drags",
   "drops",
+  "events",
   "routes",
   "shortcuts",
   "styles",
   "templates",
   "transformers"
 ]);
-var groupedSections = /* @__PURE__ */ new Set(["drops", "shortcuts", "transformers"]);
+var groupedSections = /* @__PURE__ */ new Set(["drops", "events", "shortcuts", "transformers"]);
 function childShape(shape, key) {
   if (shape === "app" && sections.has(key)) {
     return groupedSections.has(key) ? "groups" : "map";
@@ -3524,7 +3742,7 @@ function mapDescriptors(source) {
   const descriptors = Object.getOwnPropertyDescriptors(source);
   for (const key of Reflect.ownKeys(descriptors)) {
     if (!descriptors[key].configurable) {
-      throw new TypeError(`simplyflow/app: cannot compose non-configurable property "${String(key)}" in an editable map`);
+      throw new TypeError(`\u{1F30A} simplyflow/app: cannot compose non-configurable property "${String(key)}" in an editable map`);
     }
   }
   return descriptors;
@@ -3668,6 +3886,8 @@ var APP_OPTIONS = [
   "shortcuts",
   "routes",
   "actions",
+  "events",
+  "autoStartEvents",
   "transformers"
 ];
 var runtimeProperties = /* @__PURE__ */ new Set([
@@ -3680,7 +3900,8 @@ var runtimeProperties = /* @__PURE__ */ new Set([
   "dragdrop",
   "includes",
   "accesskeys",
-  "destroy"
+  "destroy",
+  "eventBindings"
 ]);
 var SimplyApp = class {
   constructor(definition = {}) {
@@ -3709,6 +3930,7 @@ var SimplyApp = class {
     this.binding = bind({
       root: this.data,
       container,
+      closest,
       attribute: options.attribute || "data-simply",
       app: app2
     });
@@ -3729,6 +3951,7 @@ var SimplyApp = class {
       if (this.destroyed) return;
       this.destroyed = true;
       const dispose = [
+        () => eventBindings.destroy(),
         () => {
           const destroy2 = options.destroy;
           if (typeof destroy2 === "function") {
@@ -3759,9 +3982,10 @@ var SimplyApp = class {
       this.accesskeys = void 0;
       if (errors.length === 1) throw errors[0];
       if (errors.length > 1) {
-        throw new AggregateError(errors, "simplyflow/app: multiple cleanups failed");
+        throw new AggregateError(errors, "\u{1F30A} simplyflow/app: multiple cleanups failed");
       }
     };
+    const eventBindings = installEvents(this);
   }
   get app() {
     return this;
@@ -3786,7 +4010,11 @@ function installMarkup(container, definitions, tag) {
 function warnLikelyOptionTypo(key) {
   const suggestion = closest(key, APP_OPTIONS);
   if (suggestion) {
-    console.warn(`simplyflow/app: unknown option "${key}". Did you mean "${suggestion}"? The option was still added to the app as "app.${key}".`);
+    console.warn(diagnostic(
+      "app",
+      `unknown option "${key}". Did you mean "${suggestion}"? The option was still added to the app as "app.${key}".`,
+      "unknown-option"
+    ));
   }
 }
 function initRoutes(app2) {
@@ -3817,22 +4045,38 @@ function handleAppError(app2, error, context) {
   }
   throw error;
 }
+function activate(app2) {
+  if (app2.destroyed) return;
+  if (app2.autoStartEvents !== false) {
+    try {
+      app2.eventBindings.start();
+    } catch (error) {
+      try {
+        app2.destroy();
+      } catch (cleanup) {
+        throw new AggregateError([error, cleanup], "\u{1F30A} simplyflow/app: activation and cleanup failed");
+      }
+      throw error;
+    }
+  }
+  initRoutes(app2);
+}
 function app(options = {}) {
   const app2 = new SimplyApp(options);
-  if (!app2.start) {
-    initRoutes(app2);
-    return app2;
-  }
-  try {
-    const result = app2.start.call(app2);
-    if (result instanceof Promise) {
-      result.then(() => initRoutes(app2)).catch((error) => handleAppError(app2, error, app2.start));
-    } else {
-      initRoutes(app2);
+  if (app2.start) {
+    let result;
+    try {
+      result = app2.start.call(app2);
+    } catch (error) {
+      handleAppError(app2, error, app2.start);
+      return app2;
     }
-  } catch (error) {
-    handleAppError(app2, error, app2.start);
+    if (result instanceof Promise) {
+      result.then(() => activate(app2)).catch((error) => handleAppError(app2, error, app2.start));
+      return app2;
+    }
   }
+  activate(app2);
   return app2;
 }
 
