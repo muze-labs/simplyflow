@@ -1817,6 +1817,42 @@ function readAttributes(element2, names) {
 }
 
 // ../bind/src/index.mjs
+function prepareTemplates(container, attribute) {
+  const marker = attribute + "-template";
+  const candidates = container.querySelectorAll("template,[" + marker + "]");
+  if (!candidates.length) {
+    return;
+  }
+  const hosts = ["list", "map", "field", "edit"].map((kind) => "[" + attribute + "-" + kind + "]").join(",");
+  for (const source of candidates) {
+    if (source.localName === "template" && source.content) {
+      continue;
+    }
+    if (source[DEP.TEMPLATE]) {
+      continue;
+    }
+    const wrapper = source.localName === "template";
+    if (!wrapper && !source.parentElement?.matches(hosts)) {
+      continue;
+    }
+    const template = source.ownerDocument.createElement("template");
+    source.replaceWith(template);
+    if (wrapper) {
+      for (const attr of source.attributes) {
+        template.setAttribute(attr.name, attr.value);
+      }
+      template.content.append(...source.childNodes);
+    } else {
+      for (const name of [marker, attribute + "-match", attribute + "-link"]) {
+        if (source.hasAttribute(name)) {
+          template.setAttribute(name, source.getAttribute(name));
+          source.removeAttribute(name);
+        }
+      }
+      template.content.append(source);
+    }
+  }
+}
 var SimplyBind = class {
   #pendingUpdates = 0;
   #idleWaiters = [];
@@ -1824,7 +1860,7 @@ var SimplyBind = class {
   /**
    * @param Object options - a set of options for this instance, options may include:
    *  - root (signal) (required) - the root data object that contains al signals that can be bound
-   *  - container (HTMLElement) - the dom element to use as the root for all bindings
+   *  - container (Element or ShadowRoot) - the dom element to use as the root for all bindings
    *  - attribute (string) - the prefix for the field, edit, list and map attributes, e.g. 'data-bind'
    *  - transformers (object name:function) - a map of transformer names and functions
    *  - app (object) - optional owning app, available as this.app in transformers
@@ -1973,7 +2009,10 @@ var SimplyBind = class {
       for (const change of changes) {
         if (change.type == "childList" && change.addedNodes) {
           for (let node of change.addedNodes) {
-            if (node instanceof HTMLElement) {
+            if (node.nodeType === Node.ELEMENT_NODE) {
+              if (!node[DEP.TEMPLATE]) {
+                prepareTemplates(node, attribute);
+              }
               let bindings2 = Array.from(node.querySelectorAll(selector));
               if (node.matches(selector)) {
                 bindings2.unshift(node);
@@ -1989,6 +2028,7 @@ var SimplyBind = class {
     this.observer = new MutationObserver((changes) => {
       updateBindings(changes);
     });
+    prepareTemplates(this.options.container, attribute);
     this.observer.observe(this.options.container, {
       subtree: true,
       childList: true
@@ -2034,8 +2074,9 @@ var SimplyBind = class {
         { cause: template }
       );
     }
-    const clone = content.cloneNode(true);
     const attribute = this.options.attribute;
+    const clone = content.cloneNode(true);
+    prepareTemplates(clone, attribute);
     let root = clone.firstElementChild;
     if (!root) {
       const params = new URLSearchParams({ "simply-template": template.id });

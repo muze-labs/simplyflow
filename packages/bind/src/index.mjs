@@ -6,6 +6,51 @@ import { releaseDomBinding } from './dom.mjs'
 import * as render from './render.mjs'
 import { DEP } from '@muze-labs/simplyflow-state/symbols'
 
+// Keep example markup visible until binding starts. Move the original nodes
+// into an inert HTML template so nested bindings keep their own row scope
+// and SVG nodes keep their namespace.
+function prepareTemplates(container, attribute)
+{
+    const marker = attribute + '-template'
+    const candidates = container.querySelectorAll('template,[' + marker + ']')
+    if (!candidates.length) {
+        return
+    }
+    const hosts = ['list', 'map', 'field', 'edit']
+        .map(kind => '[' + attribute + '-' + kind + ']').join(',')
+    for (const source of candidates) {
+        if (source.localName === 'template' && source.content) {
+            continue
+        }
+        // Rendered roots also carry the marker for template inspection.
+        if (source[DEP.TEMPLATE]) {
+            continue
+        }
+        const wrapper = source.localName === 'template'
+        if (!wrapper && !source.parentElement?.matches(hosts)) {
+            continue
+        }
+        const template = source.ownerDocument.createElement('template')
+        source.replaceWith(template)
+        if (wrapper) {
+            // Inside SVG, <template> is an SVG element without .content.
+            for (const attr of source.attributes) {
+                template.setAttribute(attr.name, attr.value)
+            }
+            template.content.append(...source.childNodes)
+        } else {
+            // Only template controls move. A link's rel belongs to the link.
+            for (const name of [marker, attribute + '-match', attribute + '-link']) {
+                if (source.hasAttribute(name)) {
+                    template.setAttribute(name, source.getAttribute(name))
+                    source.removeAttribute(name)
+                }
+            }
+            template.content.append(source)
+        }
+    }
+}
+
 /**
  * Implements one way databinding, updating dom elements with matching attributes
  * to changes in signals (see state.mjs)
@@ -22,7 +67,7 @@ class SimplyBind
     /**
      * @param Object options - a set of options for this instance, options may include:
      *  - root (signal) (required) - the root data object that contains al signals that can be bound
-     *  - container (HTMLElement) - the dom element to use as the root for all bindings
+     *  - container (Element or ShadowRoot) - the dom element to use as the root for all bindings
      *  - attribute (string) - the prefix for the field, edit, list and map attributes, e.g. 'data-bind'
      *  - transformers (object name:function) - a map of transformer names and functions
      *  - app (object) - optional owning app, available as this.app in transformers
@@ -31,7 +76,7 @@ class SimplyBind
     constructor(options)
     {
         /**
-         * A map of HTMLElements and the data bindings on each, in the form of 
+         * A map of elements and the data bindings on each, in the form of
          * the connectedSignal returned by the (throttled)Effect.
          * @type {Map}
          * @public
@@ -203,7 +248,11 @@ class SimplyBind
             for (const change of changes) {
                 if (change.type=="childList" && change.addedNodes) {
                     for (let node of change.addedNodes) {
-                        if (node instanceof HTMLElement) {
+                        if (node.nodeType === Node.ELEMENT_NODE) {
+                            // applyTemplate already prepared rendered rows.
+                            if (!node[DEP.TEMPLATE]) {
+                                prepareTemplates(node, attribute)
+                            }
                             let bindings = Array.from(node.querySelectorAll(selector))
                             if (node.matches(selector)) {
                                 bindings.unshift(node)
@@ -223,6 +272,7 @@ class SimplyBind
             updateBindings(changes)
         })
 
+        prepareTemplates(this.options.container, attribute)
         this.observer.observe(this.options.container, {
             subtree: true,
             childList: true
@@ -280,8 +330,9 @@ class SimplyBind
             )
         }
 
-        const clone = content.cloneNode(true)
         const attribute = this.options.attribute
+        const clone = content.cloneNode(true)
+        prepareTemplates(clone, attribute)
         let root = clone.firstElementChild
         if (!root) {
             const params = new URLSearchParams({ 'simply-template': template.id })
