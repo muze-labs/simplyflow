@@ -61,6 +61,59 @@ A list can use a template already present in the page, or one installed through 
 
 For many beginner apps, keeping the template in HTML is easiest to read. The `templates` option is useful when a template belongs with the JavaScript that creates a feature.
 
+## Start with a visible example
+
+Design one row in the browser. Add `data-simply-template` to that row
+and leave the sample content in place.
+
+```html
+<ul data-simply-list="dragons">
+  <li data-simply-template>
+    <strong data-simply-field="name">Ember</strong>
+    <span data-simply-field="mood">Curious</span>
+  </li>
+</ul>
+```
+
+With JavaScript disabled you see Ember. When binding starts, SimplyFlow
+uses the whole `li` as the template. An empty list shows no rows. The
+example supplies the design and the list supplies the data.
+
+Place the example directly inside the list, map or field. Use
+`data-simply-match` to choose between examples, just as on a regular
+`<template>`. The marker may be empty. A value such as
+`data-simply-template="point"` labels the example in the source.
+Use `<template id="…">` for a reusable template referenced by `rel`.
+Avoid IDs on repeated elements.
+
+## Repeat SVG shapes
+
+```html
+<svg viewBox="0 0 200 100" aria-label="Points" role="img">
+  <g data-simply-list="points">
+    <circle data-simply-template="point" cx="30" cy="50" r="5"
+            data-simply-field="position"
+            data-simply-transform="attributes"
+            data-simply-attributes="cx cy" />
+  </g>
+</svg>
+```
+
+Try this data in your app.
+
+```js
+points: [
+  { position: { cx: 20, cy: 40 } },
+  { position: { cx: 80, cy: 15 } }
+]
+```
+
+Changing the first position's `cy` moves the existing circle. To repeat
+several shapes together, put the marker on a `<g>` containing them.
+You can also write `<template><circle … /></template>` inside SVG.
+The usual single root rule applies. Standalone `bind()` uses
+`data-flow-` by default for all these attributes.
+
 ## Identify the template behind a rendered element
 
 When SimplyFlow binds a named template, its rendered root gets
@@ -69,7 +122,8 @@ When SimplyFlow binds a named template, its rendered root gets
 From a descendant, use `element.closest('[data-simply-template]')` to find
 the nearest marked root, then look up that ID within the owning app.
 
-SimplyFlow owns this attribute. It is absent for an anonymous template.
+On rendered rows SimplyFlow owns this attribute. It removes the source
+marker when the template has no ID.
 Standalone bindings use their binding prefix, so the default is
 `data-flow-template`. Empty templates continue to render a comment with
 the encoded `simply-template` value.
